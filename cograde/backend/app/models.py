@@ -1,0 +1,172 @@
+"""Database models.
+
+Hierarchy:  Department -> Program (class, e.g. BCA) -> Subject (per semester).
+Teachers are linked to subjects (many-to-many); every teacher on the same subject
+shares that subject's exams and rubrics.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+ROLE_CHIEF = "chief"
+ROLE_HOD = "hod"
+ROLE_TEACHER = "teacher"
+ROLES = (ROLE_CHIEF, ROLE_HOD, ROLE_TEACHER)
+
+
+class Department(Base):
+    __tablename__ = "departments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    programs: Mapped[list["Program"]] = relationship(back_populates="department", cascade="all, delete-orphan")
+
+
+class Program(Base):
+    __tablename__ = "programs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"))
+    department: Mapped[Department] = relationship(back_populates="programs")
+    subjects: Mapped[list["Subject"]] = relationship(back_populates="program", cascade="all, delete-orphan")
+    __table_args__ = (UniqueConstraint("department_id", "name"),)
+
+
+class Subject(Base):
+    __tablename__ = "subjects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    code: Mapped[str] = mapped_column(String(40), default="")
+    semester: Mapped[int] = mapped_column(Integer, default=1)
+    program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"))
+    program: Mapped[Program] = relationship(back_populates="subjects")
+    exams: Mapped[list["Exam"]] = relationship(back_populates="subject", cascade="all, delete-orphan")
+
+
+class TeacherSubject(Base):
+    __tablename__ = "teacher_subjects"
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"), primary_key=True)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(20))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    department: Mapped[Department | None] = relationship()
+    subjects: Mapped[list[Subject]] = relationship(secondary="teacher_subjects")
+
+
+class Exam(Base):
+    """One exam (e.g. 'Internal 1') for a subject. Shared by every teacher on the subject."""
+
+    __tablename__ = "exams"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"))
+    title: Mapped[str] = mapped_column(String(160))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    qp_text: Mapped[str] = mapped_column(Text, default="")
+    syllabus_text: Mapped[str] = mapped_column(Text, default="")
+    # Relative file names under UPLOAD_DIR/exam_<id>/ ; lists of page images (PNG).
+    qp_pages: Mapped[list] = mapped_column(JSON, default=list)
+    syllabus_pages: Mapped[list] = mapped_column(JSON, default=list)
+    # draft -> rubric_draft -> rubric_approved
+    status: Mapped[str] = mapped_column(String(30), default="draft")
+    rubric_source: Mapped[str] = mapped_column(String(30), default="")  # ai | upload | edited
+    rubric_version: Mapped[int] = mapped_column(Integer, default=0)
+    rubric_approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    rubric_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    subject: Mapped[Subject] = relationship(back_populates="exams")
+    questions: Mapped[list["Question"]] = relationship(
+        back_populates="exam", cascade="all, delete-orphan", order_by="Question.position"
+    )
+    sheets: Mapped[list["AnswerSheet"]] = relationship(back_populates="exam", cascade="all, delete-orphan")
+
+
+class Question(Base):
+    __tablename__ = "questions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    number: Mapped[str] = mapped_column(String(20))
+    text: Mapped[str] = mapped_column(Text)
+    max_marks: Mapped[float] = mapped_column(Float)
+    # [{id, label, description, marks, concepts: [..], keywords: [..]}]
+    rubric: Mapped[list] = mapped_column(JSON, default=list)
+    exam: Mapped[Exam] = relationship(back_populates="questions")
+
+
+class AnswerSheet(Base):
+    __tablename__ = "answer_sheets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"))
+    roll_no: Mapped[str] = mapped_column(String(40))
+    student_name: Mapped[str] = mapped_column(String(160), default="")
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    pages: Mapped[list] = mapped_column(JSON, default=list)  # page image names
+    page_quality: Mapped[list] = mapped_column(JSON, default=list)  # [{page, score, issues}]
+    typed_text: Mapped[str] = mapped_column(Text, default="")  # teacher-provided transcript, skips OCR
+    # uploaded -> queued -> evaluating -> evaluated | error
+    status: Mapped[str] = mapped_column(String(30), default="uploaded")
+    error: Mapped[str] = mapped_column(Text, default="")
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    engine: Mapped[str] = mapped_column(String(60), default="")
+    exam: Mapped[Exam] = relationship(back_populates="sheets")
+    answers: Mapped[list["Answer"]] = relationship(
+        back_populates="sheet", cascade="all, delete-orphan", order_by="Answer.question_id"
+    )
+    __table_args__ = (UniqueConstraint("exam_id", "roll_no"),)
+
+
+class Answer(Base):
+    __tablename__ = "answers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sheet_id: Mapped[int] = mapped_column(ForeignKey("answer_sheets.id", ondelete="CASCADE"))
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))
+    transcript: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(30), default="")  # handwriting | typed | pdf_text | teacher
+    ocr_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    attempted: Mapped[bool] = mapped_column(Boolean, default=True)
+    # pending | flagged | ai_scored | verified
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    flag_reasons: Mapped[list] = mapped_column(JSON, default=list)
+    ai_marks: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_breakdown: Mapped[list] = mapped_column(JSON, default=list)
+    ai_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_comment: Mapped[str] = mapped_column(Text, default="")
+    graded_rubric_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    final_marks: Mapped[float | None] = mapped_column(Float, nullable=True)
+    teacher_note: Mapped[str] = mapped_column(Text, default="")
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sheet: Mapped[AnswerSheet] = relationship(back_populates="answers")
+    question: Mapped[Question] = relationship()
+    __table_args__ = (UniqueConstraint("sheet_id", "question_id"),)
+
+
+class AuditLog(Base):
+    """Append-only trail of who changed what; marks disputes need this."""
+
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    action: Mapped[str] = mapped_column(String(60))
+    target: Mapped[str] = mapped_column(String(80))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)

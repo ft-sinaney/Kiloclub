@@ -1,0 +1,4 @@
+Q1. Operating system is software. It is used in computers. Examples are Windows and Linux.
+Q2. Process is a program. It has states.
+Q3. [illegible] is when [illegible] processes wait for each other. The conditions are mutual exclusion and [?circular?] wait.
+Q4. Paging has pages. Segmentation has segments.

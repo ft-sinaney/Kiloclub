@@ -1,0 +1,29 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { @apply bg-cream text-ink font-sans antialiased; }
+  h1, h2, h3 { @apply font-serif tracking-tight; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-gold outline; }
+  textarea, input, select { @apply font-sans; }
+}
+
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply btn bg-ink text-cream hover:bg-ink-700; }
+  .btn-gold { @apply btn bg-gold text-ink hover:bg-gold-300; }
+  .btn-ghost { @apply btn border border-cream-300 bg-cream-50 text-ink hover:bg-cream-100; }
+  .btn-danger { @apply btn border border-bad/40 bg-cream-50 text-bad hover:bg-bad/10; }
+  .btn-sm { @apply px-3 py-1.5 text-xs; }
+  .card { @apply rounded-lg border border-cream-300 bg-cream-50; }
+  .label { @apply mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-600; }
+  .field { @apply w-full rounded-md border border-cream-300 bg-white px-3 py-2 text-sm text-ink placeholder:text-ink/40 focus:border-gold; }
+  .eyebrow { @apply text-xs font-semibold uppercase tracking-[0.18em] text-gold-600; }
+  .th { @apply px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-ink-600; }
+  .td { @apply px-3 py-2.5 text-sm; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

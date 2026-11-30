@@ -1,0 +1,11 @@
+Unit 1: Introduction to Operating Systems
+An operating system is system software that acts as an intermediary between the user and the computer hardware and manages hardware resources. The core functions of an operating system are process management, memory management, file system management and device management. Process management covers the creation, scheduling and termination of processes and the handling of synchronization between them. Memory management keeps track of which memory is in use and allocates and frees memory for processes. Examples of operating systems include Linux, Windows and Android.
+
+Unit 2: Processes
+A process is a program in execution, together with its program counter, registers, stack and data. A process moves through the states new, ready, running, waiting and terminated. A ready process becomes running when the scheduler dispatches it to the CPU. A running process moves to waiting when it requests an I/O operation and returns to ready when the I/O completes. A running process returns to the ready state when its time slice expires or it is pre-empted. The operating system keeps the information of every process in a process control block.
+
+Unit 3: Deadlocks
+A deadlock is a situation in which a set of processes are blocked forever because each process holds a resource and waits for a resource held by another process in the set. Four conditions must hold simultaneously for a deadlock to occur: mutual exclusion, hold and wait, no pre-emption and circular wait. Deadlocks can be handled by prevention, avoidance using the banker's algorithm, detection and recovery.
+
+Unit 4: Memory Management
+Paging divides physical memory into fixed-size frames and logical memory into pages of the same size, and removes external fragmentation but may cause internal fragmentation. Segmentation divides a program into variable-sized logical units such as code, data and stack, matches the programmer's view of memory, and can cause external fragmentation. A page table maps pages to frames while a segment table stores the base and limit of every segment.
