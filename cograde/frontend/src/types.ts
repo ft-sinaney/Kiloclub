@@ -41,14 +41,17 @@ export interface SheetSummary {
   id: number; exam_id: number; roll_no: string; student_name: string; status: string; error: string; engine: string;
   page_count: number; max_total: number; final_total: number; suggested_total: number; questions: number; verified: number;
   flagged: number; review_recommended: number; ai_scored: number; state: SheetState; has_typed_text: boolean;
+  usage: Usage | null;
 }
+
+export interface Usage { input_tokens: number; output_tokens: number; calls: number; cost_usd: number | null; model: string }
 
 export interface SheetDetail extends SheetSummary { answers: Answer[]; page_quality: { page: number; score: number; issues: string[]; deskew_degrees: number }[]; exam: ExamSummary }
 
 export interface ResultsData {
   exam: ExamSummary; questions: { id: number; number: string; max_marks: number }[];
   rows: (SheetSummary & { sheet_id: number; marks: { question_id: number; final: number | null; suggested: number | null; status: string }[] })[];
-  stats: { finalized: number; sheets: number; average: number | null; highest: number | null; lowest: number | null };
+  stats: { finalized: number; sheets: number; tokens: number; cost_usd: number | null; average: number | null; highest: number | null; lowest: number | null };
 }
 
 export interface Dashboard {

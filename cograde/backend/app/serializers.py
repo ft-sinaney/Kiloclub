@@ -74,7 +74,7 @@ def sheet_out(sheet: AnswerSheet, exam: Exam, detail: bool = False) -> dict:
         "id": sheet.id, "exam_id": sheet.exam_id, "roll_no": sheet.roll_no, "student_name": sheet.student_name,
         "status": sheet.status, "error": sheet.error, "engine": sheet.engine, "created_at": sheet.created_at,
         "evaluated_at": sheet.evaluated_at, "page_count": len(sheet.pages), "uploaded_by": sheet.uploaded_by,
-        "has_typed_text": bool(sheet.typed_text), **sheet_totals(sheet, exam),
+        "has_typed_text": bool(sheet.typed_text), "usage": sheet.usage, **sheet_totals(sheet, exam),
     }
     if detail:
         by_q = {a.question_id: a for a in sheet.answers}

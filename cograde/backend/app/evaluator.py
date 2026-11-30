@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from . import config
-from .ai import get_provider
+from .ai import get_provider, usage
 from .ai.documents import preprocess_page
 from .ai.grading import decide_flags, finalize_grade
 from .ai.textutil import split_answers_by_question
@@ -61,7 +61,21 @@ def _transcripts(sheet: AnswerSheet, exam: Exam, provider: Provider, processed: 
 
 
 def evaluate_sheet(sheet_id: int) -> None:
-    """Background job. Opens its own DB session."""
+    """Background job. Opens its own DB session; token usage is recorded on the sheet."""
+    with usage.track() as used:
+        _evaluate_sheet(sheet_id)
+    if used.calls:
+        db = SessionLocal()
+        try:
+            sheet = db.get(AnswerSheet, sheet_id)
+            if sheet is not None:
+                sheet.usage = usage.merge(sheet.usage, used, getattr(get_provider(), "model", "") or "")
+                db.commit()
+        finally:
+            db.close()
+
+
+def _evaluate_sheet(sheet_id: int) -> None:
     db = SessionLocal()
     try:
         sheet = db.get(AnswerSheet, sheet_id)

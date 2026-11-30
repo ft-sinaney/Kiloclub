@@ -23,17 +23,54 @@ VITE_DEMO_LOGINS=1 npm run build    # backend then serves it at http://localhost
 
 Try it with the files in `backend/samples/` (a question paper, syllabus and two student answer sheets).
 
-**Enable the real AI engine:** `export ANTHROPIC_API_KEY=...` before starting the backend. Without a key CoGrade runs an *offline baseline* so the whole workflow still works. The top bar always shows which engine is active.
+**Choose the AI engine** (set before starting the backend). With nothing set, CoGrade runs an *offline baseline* so the whole workflow still works. The top bar always shows which engine is active.
+
+```bash
+# Claude (default model is the cheapest current one, Haiku 5.5)
+export ANTHROPIC_API_KEY=...
+
+# Gemini (any Flash / Flash-Lite model id from Google's model list)
+export COGRADE_AI=gemini GEMINI_API_KEY=... COGRADE_MODEL=<model id>
+
+# A local model through Ollama (or OpenRouter, Together... any OpenAI-compatible endpoint)
+export COGRADE_AI=openai COGRADE_OPENAI_BASE_URL=http://localhost:11434/v1 COGRADE_MODEL=<vision model>
+```
 
 | Setting (env var) | Default | Meaning |
 | --- | --- | --- |
-| `COGRADE_AI` | `auto` | `auto` (Claude if a key is set), `claude`, or `local` |
-| `COGRADE_MODEL` | `claude-opus-5-5` | Claude model used for reading and marking |
+| `COGRADE_AI` | `auto` | `auto` (first configured of Claude, Gemini, OpenAI-compatible), or force `claude`, `gemini`, `openai`, `local` |
+| `COGRADE_MODEL` | Haiku 5.5 for Claude; **required** for Gemini and OpenAI-compatible | Model id (ids change, so copy one from the provider's list) |
+| `COGRADE_EFFORT` | `medium` | Claude reasoning effort; `low` is cheaper, `""` omits it (needed for older Claude models) |
+| `COGRADE_IMAGE_MAX_SIDE` | `1600` | Pages are downscaled to this many pixels before sending; smaller means fewer image tokens |
+| `COGRADE_PRICE_IN_PER_M`, `COGRADE_PRICE_OUT_PER_M` | built in for Claude | USD per million tokens, so the app can show a cost for any other model |
 | `COGRADE_OCR_THRESHOLD` | `0.75` | Below this reading confidence a question is sent to the teacher |
 | `COGRADE_UNCERTAIN_FRACTION` | `0.05` | Share of unsure words that triggers a flag |
 | `COGRADE_JWT_SECRET` | dev value | **Set this** outside local demos |
 
-Tests: `cd backend && pytest` (41 tests). Frontend: `npm run typecheck`.
+Tests: `cd backend && pytest` (56 tests). Frontend: `npm run typecheck`.
+
+## Running it cheaply
+
+The AI bill is tokens: page images dominate, and each sheet is one reading request plus one small marking request per question. Questions flagged as unreadable are never sent for marking, so messy sheets cost less. **The app records the real tokens and cost of every sheet** (shown on the review page and, as a total, on the Results tab), so use those numbers rather than the estimate below.
+
+Rough cost per 8-page sheet with about 5 questions, **assuming ~26k input and ~8k output tokens** (an estimate, not a measurement; Gemini counts image tokens differently, so its real figure may be lower):
+
+| Model | Price per million tokens (in / out) | About, per sheet | About, per 1,000 sheets |
+| --- | --- | --- | --- |
+| Claude Haiku 5.5 (default) | $0.10 / $0.50 | $0.007 | $7 |
+| Gemini Flash-Lite 3.1 | $0.25 / $1.50 (Google's page, check it is current) | $0.019 | $19 |
+| Claude Sonnet 5.5 | $2 / $10 | $0.13 | $130 |
+| Claude Opus 5.5 | $4 / $20 | $0.26 | $260 |
+
+Cheaper models can read and mark worse. **Nobody has measured CoGrade's accuracy on real scripts yet**, and a cheap model that reads poorly makes more questions go to teachers, which costs teacher time instead. Try the cheapest option on 10-20 real sheets first and compare with teacher marks.
+
+**Free options, and their catch**
+- **Gemini free tier:** costs nothing, but Google's terms for unpaid use say prompts may be used to improve its products and read by human reviewers, and advise against sending personal data. Scripts carry names and roll numbers, so use the free tier only with practice or dummy sheets, and the paid tier (no training on your data, per those terms) for real ones. Free tiers also have tight request limits; CoGrade retries with backoff but a big batch will be slow. See [Gemini API terms](https://ai.google.dev/gemini-api/terms) and [pricing](https://ai.google.dev/gemini-api/docs/pricing).
+- **A local vision model** (for example Qwen3-VL-8B through Ollama): no per-sheet cost and the scans never leave your machine, but it needs a GPU, and I have not run one here. One informal test reported roughly 5% word error ([benchmark roundup](https://www.docsumo.com/blog/best-ocr-models), [OmniHandwritingOCR](https://arxiv.org/pdf/2608.18586)); treat that as a hint, not a guarantee.
+
+**Why not TrOCR or PaddleOCR, or an OCR of our own?** TrOCR reads one text line at a time, so a full page needs a separate line detector first ([discussion](https://discuss.huggingface.co/t/handwriting-recognition-cant-recognize-multiline-words/39422)). On one 183-page handwriting benchmark, TrOCR was the best free option at 64.3% F1 and PaddleOCR's recogniser found only about half of the handwritten words ([ScanPilot benchmark](https://github.com/ScanPilot/handwriting-ocr-benchmark)). If a third or more of the words are wrong, most questions would be flagged to teachers and the system would save no time. Training your own would need thousands of labelled lines of your students' handwriting. Cheap vision LLMs read whole pages directly and are the better first step; a local OCR is worth adding later only as a second opinion on confidence.
+
+Not built yet: Anthropic's and Google's batch APIs (about half price, for work that can wait hours).
 
 ## Who can do what
 
@@ -63,7 +100,7 @@ Every check goes through `backend/app/access.py` and is enforced on the server, 
 | Scan cleanup | OpenCV: grayscale, **deskew** by projection-profile search (±10°), **shadow removal** by dividing out a blurred background, median denoise, CLAHE contrast. Deliberately not binarised, because vision models read grey handwriting better than broken thresholded strokes | `ai/documents.py` |
 | Scan quality score | Laplacian-variance sharpness, contrast, ink coverage; flags blurry, faint, dark or blank pages. Very poor pages flag the answers read from them | `ai/documents.py`, `evaluator.py` |
 | Question + rubric extraction | Claude vision with schema-constrained JSON output. Marks are rescaled in code so criteria always sum to the question's marks | `ai/claude_provider.py`, `rubric.py` |
-| Handwriting reading | Claude vision, instructed to transcribe **verbatim**, mark unsure words `[?word?]`, unreadable text `[illegible]`, and report a per-answer confidence | `ai/claude_provider.py` |
+| Handwriting reading | A vision LLM (Claude, Gemini or any OpenAI-compatible model), instructed to transcribe **verbatim**, mark unsure words `[?word?]`, unreadable text `[illegible]`, and report a per-answer confidence | `ai/claude_provider.py` |
 | **Safety gate (never guess)** | Deterministic rules: any `[illegible]`, too many unsure words, reading confidence below the threshold, or no answer found means the question is flagged, receives **no AI marks**, and the AI is not even asked to grade it | `ai/grading.py` `decide_flags` |
 | **Meaning-based marking** | The LLM scores each rubric criterion separately (0.5 steps) by meaning. Keywords in the rubric are hints, not requirements. Spelling is not penalised. Each mark carries a verbatim quote as evidence and a one-line reason | `ai/claude_provider.py` |
 | **Guardrails on the AI** | Totals are computed in code, never by the model. Marks are clamped to each criterion's maximum. A mark whose evidence quote is **not found in the student's answer** is flagged for review and its confidence capped. Low overall confidence recommends review. Student text is delimited and declared to be data, so "give me full marks" written on a sheet is ignored | `ai/grading.py`, `ai/claude_provider.py` |
@@ -72,7 +109,7 @@ Every check goes through `backend/app/access.py` and is enforced on the server, 
 | Access control | JWT (HS256), bcrypt, server-side role scoping | `security.py`, `access.py` |
 
 **Differences from the project deck, on purpose:**
-- **Handwriting reading uses Claude vision, not TrOCR/PaddleOCR.** Those need model downloads and give per-line probabilities; Claude vision reads messy cursive better but its confidence is *self-reported*, which is less reliable than OCR probabilities. That is why the gate also uses the unsure-word markers, a conservative threshold and the scan-quality score. A PaddleOCR line-confidence second opinion is a sensible next addition.
+- **Handwriting reading uses a vision LLM, not TrOCR/PaddleOCR** (see "Why not TrOCR or PaddleOCR" above). An LLM's confidence is *self-reported*, which is less reliable than OCR probabilities. That is why the gate also uses the unsure-word markers, a conservative threshold and the scan-quality score. A local OCR line-confidence second opinion is a sensible next addition.
 - **Database is SQLite** as planned; the code uses SQLAlchemy, so Postgres is a one-line change.
 
 ## How CoGrade compares with what exists
@@ -100,7 +137,7 @@ Findings come from vendor pages and papers found while building this; vendor cla
 
 ## Known limits
 
-- **The Claude engine has not been run against a live API key in this build.** It is tested against a fake client (request shape, parsing, refusal and truncation handling) but "meaning not keywords" and handwriting quality are unverified until you try it on real sheets.
+- **No AI engine has been run against a real provider in this build.** The Claude engine is tested against a fake client. The OpenAI-compatible engine (Gemini, Ollama) is tested with mocked responses and also end to end over real HTTP against a local fake model server, which proves the plumbing, the flagging and the cost tracking. "Meaning, not keywords" and real handwriting quality are unverified until you try a real model on real sheets. The Gemini preset also assumes Google's OpenAI-compatible endpoint behaves as documented; if it rejects JSON mode, CoGrade retries without it.
 - The offline baseline cannot read handwriting and does not understand paraphrase (a rich paraphrased answer tied a thin one on one sample question). It exists so the workflow runs without a key.
 - "Accept clean AI marks" is one click for a whole sheet, including the offline engine's marks. Teachers should skim first.
 - No "answer any N of M" questions, sub-part grouping beyond separate numbered parts, or diagrams.

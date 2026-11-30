@@ -6,6 +6,8 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from sqlalchemy import inspect, text
+
 from . import config
 from .db import Base, engine
 from .routers import auth, exams, org, sheets
@@ -14,7 +16,16 @@ from .routers import auth, exams, org, sheets
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
+    _add_missing_columns()
     yield
+
+
+def _add_missing_columns() -> None:
+    """Tiny forward-only migration so databases created by an earlier version keep working."""
+    cols = {c["name"] for c in inspect(engine).get_columns("answer_sheets")}
+    if "usage" not in cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE answer_sheets ADD COLUMN usage JSON"))
 
 
 app = FastAPI(title="CoGrade", version="0.1.0", lifespan=lifespan)

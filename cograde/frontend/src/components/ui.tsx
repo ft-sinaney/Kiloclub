@@ -76,6 +76,9 @@ export function EXAM_STATUS(status: string) {
   return <Badge>Setting up</Badge>;
 }
 
+export const fmtTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
+export const fmtCost = (c: number | null | undefined) => (c === null || c === undefined ? "" : c < 0.01 ? `≈ $${c.toFixed(4)}` : `≈ $${c.toFixed(2)}`);
+
 export const fmt = (n: number | null | undefined) => (n === null || n === undefined ? "–" : Number.isInteger(n) ? String(n) : n.toFixed(1));
 
 export function PageHeader({ eyebrow, title, children }: { eyebrow?: string; title: string; children?: ReactNode }) {

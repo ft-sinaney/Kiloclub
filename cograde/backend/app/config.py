@@ -14,10 +14,32 @@ JWT_SECRET = os.environ.get("COGRADE_JWT_SECRET", "dev-only-change-me-please-012
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(os.environ.get("COGRADE_JWT_EXPIRE_MINUTES", "720"))
 
-# AI engine: "auto" (Claude when a key is present, else offline baseline), "claude", "local".
+# AI engine: "auto" picks the first configured of Claude / Gemini / generic OpenAI-compatible, else the
+# offline baseline. Or force one: "claude", "gemini", "openai", "local".
 AI_MODE = os.environ.get("COGRADE_AI", "auto").lower()
-CLAUDE_MODEL = os.environ.get("COGRADE_MODEL", "claude-opus-5-5")
-CLAUDE_EFFORT = os.environ.get("COGRADE_EFFORT", "high")  # low|medium|high|xhigh|max, "" to omit
+# Model id for the chosen engine. Claude defaults to the cheapest current model; Gemini and
+# OpenAI-compatible engines need it set explicitly (model ids change; check the provider's model list).
+MODEL = os.environ.get("COGRADE_MODEL", "").strip()
+DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5"
+CLAUDE_EFFORT = os.environ.get("COGRADE_EFFORT", "medium")  # low|medium|high|xhigh|max, "" to omit
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+OPENAI_BASE_URL = os.environ.get("COGRADE_OPENAI_BASE_URL", "").strip()  # e.g. http://localhost:11434/v1 for Ollama
+
+# Cost control: pages are downscaled before being sent (fewer image tokens = lower bill).
+IMAGE_MAX_SIDE = int(os.environ.get("COGRADE_IMAGE_MAX_SIDE", "1600"))
+IMAGE_QUALITY = int(os.environ.get("COGRADE_IMAGE_QUALITY", "80"))
+
+# USD per million tokens (input, output), used only to show an estimated cost. Known Claude models are built in;
+# set both variables to price any other model. Check your provider's current price list.
+KNOWN_PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
+
+
+def price_for(model: str) -> tuple[float, float] | None:
+    try:
+        return float(os.environ["COGRADE_PRICE_IN_PER_M"]), float(os.environ["COGRADE_PRICE_OUT_PER_M"])
+    except (KeyError, ValueError):
+        return KNOWN_PRICES.get(model)
+
 
 # Safety thresholds. The system never guesses on handwriting it cannot read.
 OCR_CONFIDENCE_THRESHOLD = float(os.environ.get("COGRADE_OCR_THRESHOLD", "0.75"))

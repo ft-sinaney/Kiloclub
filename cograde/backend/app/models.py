@@ -127,6 +127,8 @@ class AnswerSheet(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     engine: Mapped[str] = mapped_column(String(60), default="")
+    # AI tokens, calls and estimated cost spent on this sheet: {input_tokens, output_tokens, calls, cost_usd, model}
+    usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     exam: Mapped[Exam] = relationship(back_populates="sheets")
     answers: Mapped[list["Answer"]] = relationship(
         back_populates="sheet", cascade="all, delete-orphan", order_by="Answer.question_id"

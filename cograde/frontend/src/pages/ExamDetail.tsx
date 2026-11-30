@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api, download } from "../api";
 import { useAuth } from "../auth";
-import { Badge, EXAM_STATUS, Empty, ErrorNote, Notice, PageHeader, SheetBadge, Spinner, fmt, useToast } from "../components/ui";
+import { Badge, EXAM_STATUS, Empty, ErrorNote, Notice, PageHeader, SheetBadge, Spinner, fmt, fmtCost, fmtTokens, useToast } from "../components/ui";
 import type { Exam, Question, ResultsData, SheetSummary } from "../types";
 
 type Tab = "papers" | "rubric" | "sheets" | "results";
@@ -403,6 +403,12 @@ function ResultsTab({ exam }: { exam: Exam }) {
             </tbody>
           </table>
         </div>
+      )}
+      {st.tokens > 0 && (
+        <p className="text-sm text-ink-600">
+          AI usage for this exam so far: <strong className="text-ink">{fmtTokens(st.tokens)} tokens {fmtCost(st.cost_usd)}</strong>
+          {st.cost_usd === null ? " (set the model's price to see cost)" : st.sheets > 0 && <> · about {fmtCost(st.cost_usd / st.sheets)} per sheet</>}
+        </p>
       )}
       <p className="text-xs text-ink-600">Marks in brackets are AI suggestions that a teacher has not verified yet. ⚑ means the question needs a teacher. Totals appear only when every question is verified.</p>
     </div>

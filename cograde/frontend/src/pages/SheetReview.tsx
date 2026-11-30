@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api } from "../api";
 import { useAuth } from "../auth";
-import { AnswerBadge, Badge, ErrorNote, Notice, SheetBadge, Spinner, fmt, useBlobUrl, useToast } from "../components/ui";
+import { AnswerBadge, Badge, ErrorNote, Notice, SheetBadge, Spinner, fmt, fmtCost, fmtTokens, useBlobUrl, useToast } from "../components/ui";
 import type { Answer, SheetDetail } from "../types";
 
 /** Show the transcript with uncertain / unreadable parts highlighted so the teacher knows where to look. */
@@ -188,6 +188,7 @@ export default function SheetReview() {
             <span>{sheet.state === "finalized" ? <strong>{fmt(sheet.final_total)}</strong> : <>{fmt(sheet.suggested_total)} <span className="text-ink-600">suggested</span></>} / {fmt(sheet.max_total)}</span>
             <span className="text-ink-600">· {sheet.verified}/{sheet.questions} verified{sheet.flagged > 0 && ` · ${sheet.flagged} need you`}</span>
             {sheet.engine && <span className="text-xs text-ink-600">· {sheet.engine}</span>}
+            {sheet.usage && <span className="text-xs text-ink-600" title={`${sheet.usage.calls} AI requests`}>· AI used {fmtTokens(sheet.usage.input_tokens + sheet.usage.output_tokens)} tokens {fmtCost(sheet.usage.cost_usd)}</span>}
           </div>
         </div>
         {!readOnly && (

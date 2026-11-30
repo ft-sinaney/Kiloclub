@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..access import get_exam_for, require_read, require_write, visible_subject_ids
-from ..ai import get_provider
+from ..ai import get_provider, usage
 from ..ai.documents import load_upload
 from ..ai.textutil import round_half
 from ..ai.types import ProviderError
@@ -217,7 +217,10 @@ def _regrade(db: Session, exam: Exam, answer: Answer, question) -> None:
     from ..ai.grading import decide_flags
 
     flags = decide_flags(answer.transcript, answer.ocr_confidence, answer.attempted and bool(answer.transcript.strip()))
-    grade_answer(db, get_provider(), exam, answer, question, flags)
+    provider = get_provider()
+    with usage.track() as used:
+        grade_answer(db, provider, exam, answer, question, flags)
+    answer.sheet.usage = usage.merge(answer.sheet.usage, used, getattr(provider, "model", "") or "")
 
 
 @router.post("/answers/{answer_id}/regrade")
@@ -259,7 +262,11 @@ def _results(exam: Exam) -> dict:
                           "status": a.status if a else "pending"})
         rows.append({"sheet_id": s.id, "roll_no": s.roll_no, "student_name": s.student_name, **sheet_totals(s, exam), "marks": marks})
     finals = [r["final_total"] for r in rows if r["state"] == "finalized"]
+    used = [s.usage for s in exam.sheets if s.usage]
+    costs = [u["cost_usd"] for u in used if u.get("cost_usd") is not None]
     stats = {"finalized": len(finals), "sheets": len(rows),
+             "tokens": sum(u.get("input_tokens", 0) + u.get("output_tokens", 0) for u in used),
+             "cost_usd": round(sum(costs), 6) if costs and len(costs) == len(used) else None,
              "average": round(sum(finals) / len(finals), 2) if finals else None,
              "highest": max(finals) if finals else None, "lowest": min(finals) if finals else None}
     return {"exam": exam_out(exam), "questions": [{"id": q.id, "number": q.number, "max_marks": q.max_marks} for q in qs],

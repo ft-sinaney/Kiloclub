@@ -44,8 +44,9 @@ def _png(img: np.ndarray) -> bytes:
     return buf.tobytes()
 
 
-def jpeg_bytes(png: bytes, max_side: int = 2000, quality: int = 88) -> bytes:
+def jpeg_bytes(png: bytes, max_side: int | None = None, quality: int | None = None) -> bytes:
     """Smaller copy sent to the AI (PNG pages of a long script can blow the request size limit)."""
+    max_side, quality = max_side or config.IMAGE_MAX_SIDE, quality or config.IMAGE_QUALITY
     img = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
     h, w = img.shape[:2]
     scale = max_side / max(h, w)
