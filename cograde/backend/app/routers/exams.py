@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..access import exam_caps, get_exam_for, require_role, visible_exam_filter
-from ..ai import get_provider
+from ..ai import resolve_provider, usage
 from ..ai.documents import load_upload
 from ..ai.types import ProviderError, QuestionSpec
 from ..db import get_db
@@ -93,12 +93,23 @@ def _reset_rubric(exam: Exam) -> None:
     exam.rubric_approved_at = None
 
 
-def _analyse(exam: Exam) -> str | None:
+def _charge(exam: Exam, used, provider) -> None:
+    """Record what an AI call cost on the exam, whether or not it succeeded: the provider bills either way."""
+    exam.usage = usage.merge(exam.usage, used, getattr(provider, "model", "") or "", getattr(provider, "price", None))
+
+
+def _analyse(db: Session, user: User, exam: Exam) -> str | None:
     """Extract questions from the stored paper. Returns a warning message instead of raising."""
     d = exam_dir(exam.id)
     images = [read_file(d / n) for n in exam.qp_pages] if not exam.qp_text.strip() else []
+    provider = None
     try:
-        specs = get_provider().analyse_paper(exam.qp_text, images, exam.syllabus_text)
+        provider = resolve_provider(db, user)
+        with usage.track() as used:
+            try:
+                specs = provider.analyse_paper(exam.qp_text, images, exam.syllabus_text)
+            finally:
+                _charge(exam, used, provider)
     except ProviderError as exc:
         return str(exc)
     _questions_from_specs(exam, specs)
@@ -238,7 +249,7 @@ async def upload_papers(
     if (new_qp or reanalyse) and exam.sheets:
         raise HTTPException(status.HTTP_409_CONFLICT, "Answer sheets already exist for this exam; the question paper can no longer be replaced.")
     _apply_documents(exam, new_qp, new_syl)
-    warning = _analyse(exam) if (new_qp or reanalyse) else None
+    warning = _analyse(db, user, exam) if (new_qp or reanalyse) else None
     audit(db, user, "exam.papers", f"exam:{exam.id}", qp=bool(new_qp), syllabus=bool(new_syl))
     db.commit()
     return {**exam_view(db, user, exam), "warning": warning}
@@ -307,11 +318,17 @@ def generate_rubric(exam_id: int, user: User = Depends(current_user), db: Sessio
     d = exam_dir(exam.id)
     syl_images = [read_file(d / n) for n in exam.syllabus_pages] if not exam.syllabus_text.strip() else []
     try:
-        result = get_provider().generate_rubric(_specs(exam), exam.syllabus_text, syl_images)
+        provider = resolve_provider(db, user)
+        with usage.track() as used:
+            try:
+                result = provider.generate_rubric(_specs(exam), exam.syllabus_text, syl_images)
+            finally:
+                _charge(exam, used, provider)
     except ProviderError as exc:
+        db.commit()   # keep the cost of the failed attempt: the provider still billed it
         raise HTTPException(422, str(exc))
     _set_rubric(exam, {k.lower().lstrip("q"): v for k, v in result.items()}, "ai", fit=True)
-    audit(db, user, "rubric.generate", f"exam:{exam.id}", engine=get_provider().name)
+    audit(db, user, "rubric.generate", f"exam:{exam.id}", engine=provider.name)
     db.commit()
     return exam_view(db, user, exam)
 
@@ -367,9 +384,15 @@ async def upload_rubric(exam_id: int, file: UploadFile = File(...), user: User =
             by_num, fit = parse_rubric_csv(data), False
         else:
             text, pages, _ = _load([(name, data)])
-            result = get_provider().structure_rubric(_specs(exam), text, pages if not text.strip() else [])
+            provider = resolve_provider(db, user)
+            with usage.track() as used:
+                try:
+                    result = provider.structure_rubric(_specs(exam), text, pages if not text.strip() else [])
+                finally:
+                    _charge(exam, used, provider)
             by_num, fit = {k.lower().lstrip("q"): v for k, v in result.items()}, True
     except ProviderError as exc:
+        db.commit()
         raise HTTPException(422, str(exc))
     wanted = {q.number.lower().lstrip("q") for q in exam.questions}
     missing = sorted(wanted - set(by_num), key=str)

@@ -43,7 +43,7 @@ export interface ResultsOverviewSheet {
 }
 export interface ResultsOverview {
   id: number; name: string;
-  classes: { id: number; name: string; exams: (ExamSummary & { sheets: ResultsOverviewSheet[] })[] }[];
+  classes: { id: number; name: string; exams: (ExamSummary & { sheets: ResultsOverviewSheet[]; ai: { tokens: number; cost_usd: number | null } })[] }[];
 }
 
 export type AnswerStatus = "pending" | "flagged" | "ai_scored" | "verified";
@@ -80,7 +80,7 @@ export interface SheetDetail extends SheetSummary {
 export interface ResultsData {
   exam: ExamSummary; questions: { id: number; number: string; max_marks: number }[];
   rows: (SheetSummary & { sheet_id: number; marks: { question_id: number; final: number | null; suggested: number | null; status: string }[] })[];
-  stats: { finalized: number; sheets: number; tokens: number; cost_usd: number | null; average: number | null; highest: number | null; lowest: number | null };
+  stats: { finalized: number; sheets: number; tokens: number; cost_usd: number | null; valuation_tokens: number; valuation_cost_usd: number | null; prep_tokens: number; prep_cost_usd: number | null; average: number | null; highest: number | null; lowest: number | null };
 }
 
 export interface Dashboard {
@@ -89,4 +89,11 @@ export interface Dashboard {
   exams: { id: number; title: string; subject: string; program: string; status: string; my_role: CampRole | null; sheets: number; finalized: number; rechecked: number; needs_attention: number }[];
 }
 
-export interface SystemInfo { engine: string | null; reads_handwriting: boolean; error: string | null; ocr_threshold: number }
+export interface SystemInfo { engine: string | null; source: "your key" | "camp key" | "server" | "offline" | null; reads_handwriting: boolean; error: string | null; ocr_threshold: number }
+
+export type AiProvider = "claude" | "gemini" | "openai" | "custom";
+export interface AiSettingView { provider: AiProvider; model: string; key_hint?: string; has_key?: boolean; base_url?: string; price_in?: number | null; price_out?: number | null }
+export interface AiSettings {
+  mine: AiSettingView | null; camp: AiSettingView | null;
+  effective: { engine: string | null; source: SystemInfo["source"]; reads_handwriting: boolean; error: string | null };
+}

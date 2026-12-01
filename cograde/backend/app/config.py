@@ -11,6 +11,9 @@ DATABASE_URL = os.environ.get("COGRADE_DATABASE_URL", f"sqlite:///{DATA_DIR / 'c
 
 # JWT. The default secret is only acceptable for local demos.
 JWT_SECRET = os.environ.get("COGRADE_JWT_SECRET", "dev-only-change-me-please-0123456789")
+# Encrypts stored AI API keys. Set this in production; it falls back to the JWT secret so a demo works out of the box.
+# If it changes, saved keys can no longer be read and their owners are asked to enter them again.
+SECRET_KEY = os.environ.get("COGRADE_SECRET_KEY", "") or JWT_SECRET
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(os.environ.get("COGRADE_JWT_EXPIRE_MINUTES", "720"))
 

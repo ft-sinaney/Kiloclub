@@ -40,12 +40,12 @@ def track():
         _current.reset(token)
 
 
-def merge(existing: dict | None, u: Usage, model: str) -> dict | None:
+def merge(existing: dict | None, u: Usage, model: str, price: tuple[float, float] | None = None) -> dict | None:
     """Add `u` to a stored usage dict. Cost is priced at the time of the work and then fixed."""
     if u.calls == 0:
         return existing
     prev = existing or {}
-    price = config.price_for(model)
+    price = price or config.price_for(model)
     cost = None if price is None else (u.input_tokens * price[0] + u.output_tokens * price[1]) / 1_000_000
     prev_cost = prev.get("cost_usd")
     total_cost = None if (cost is None and prev_cost is None) else (cost or 0) + (prev_cost or 0)

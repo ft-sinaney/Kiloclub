@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { Badge, EXAM_STATUS, Empty, PageHeader, SheetBadge, Spinner, fmt } from "../components/ui";
+import { Badge, EXAM_STATUS, Empty, PageHeader, SheetBadge, Spinner, fmt, fmtCost, fmtTokens } from "../components/ui";
 import type { ResultsOverview } from "../types";
 
 const fmtDate = (d: string | null) => (d ? new Date(d + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "–");
@@ -32,7 +32,7 @@ export default function Results() {
                         <section key={e.id} aria-label={e.title}>
                           <div className="flex flex-wrap items-baseline justify-between gap-2">
                             <p className="font-semibold"><Link className="underline decoration-gold/60 underline-offset-2" to={`/exams/${e.id}`}>{e.title}</Link> <span className="font-mono text-xs font-normal text-ink-600">{e.paper_number}</span></p>
-                            <p className="flex flex-wrap items-center gap-2 text-xs text-ink-600">{e.subject} · Sem {e.semester} · {fmtDate(e.start_date)} to {fmtDate(e.end_date)} {e.chief && <Badge tone="gold">{e.chief.chief_code} · {e.chief.name}</Badge>} {EXAM_STATUS(e.status)}</p>
+                            <p className="flex flex-wrap items-center gap-2 text-xs text-ink-600">{e.subject} · Sem {e.semester} · {fmtDate(e.start_date)} to {fmtDate(e.end_date)} {e.chief && <Badge tone="gold">{e.chief.chief_code} · {e.chief.name}</Badge>} {EXAM_STATUS(e.status)} {e.ai.tokens > 0 && <span title="AI tokens and cost for this exam: question paper and rubric, plus valuation">AI {fmtTokens(e.ai.tokens)} tokens {fmtCost(e.ai.cost_usd)}</span>}</p>
                           </div>
                           {e.sheets.length === 0 ? <p className="mt-1 text-sm text-ink-600">No answer sheets yet.</p> : (
                             <div className="mt-2 overflow-x-auto rounded-md border border-cream-200">

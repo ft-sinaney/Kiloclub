@@ -46,8 +46,24 @@ export COGRADE_AI=openai COGRADE_OPENAI_BASE_URL=http://localhost:11434/v1 COGRA
 | `COGRADE_OCR_THRESHOLD` | `0.75` | Below this reading confidence a question is sent to the teacher |
 | `COGRADE_UNCERTAIN_FRACTION` | `0.05` | Share of unsure words that triggers a flag |
 | `COGRADE_JWT_SECRET` | dev value | **Set this** outside local demos |
+| `COGRADE_SECRET_KEY` | the JWT secret | **Set this** outside local demos. Encrypts the API keys people save in the app. If it changes, saved keys cannot be read and their owners enter them again |
 
-Tests: `cd backend && pytest` (79 tests). Frontend: `npm run typecheck`.
+Tests: `cd backend && pytest` (94 tests). Frontend: `npm run typecheck`.
+
+## AI keys in the app
+
+Nobody has to touch environment variables. Under **AI engine** in the menu:
+
+- **A teacher** (a chief or an additional) saves their own key for **Claude, Gemini or ChatGPT**, picks a model, and can replace it with another provider's key or remove it at any time. "Check key and load models" asks the provider which models the key can use, so nobody has to guess a model name, and tells them plainly if the key is rejected.
+- **The admin** can save a **camp default** for everyone who has no key of their own, and is the only one who can point at a **custom server** (for example a local model in Ollama), because a server address chosen by a teacher could be used to make this server call internal systems.
+
+Whose key is used (first match wins): **the person doing the work** (a chief's paper and rubric, an additional's valuation, a chief's re-mark), then the **camp default**, then the server's environment settings, then the **offline baseline**. The top bar always says which engine is in use and whose key it is. Cost is billed by the provider to whoever owns the key.
+
+**How keys are protected.** Stored encrypted (Fernet, from `COGRADE_SECRET_KEY`); the API only ever returns the last four characters; nobody else can read them, administrators included; keys are kept out of logs and the audit trail; keys containing spaces or line breaks are refused. Pasting a key sends it to this server, so run CoGrade behind HTTPS.
+
+**Switching engines.** Each sheet keeps the name of the engine that marked it, and "Re-evaluate" marks it again with the current one. Different engines inside one exam can mark slightly differently, so it is worth settling on one per exam.
+
+**Cost per exam.** Every sheet records its tokens and cost. The exam also records what the chief's paper and rubric work cost. The chairperson sees the total per exam on **Results**; a chief sees their exam's total; an additional sees only their own sheets.
 
 ## Running it cheaply
 
@@ -94,7 +110,7 @@ Every check lives in `backend/app/access.py` and is enforced on the server, not 
 
 1. **Admin** adds the teachers and appoints one as chairperson. (Chiefs and additionals cannot be chairperson.)
 2. **Chairperson** sets up departments, classes and subjects. On the **Team** page the order is fixed: first make some teachers **chiefs** (each gets a unique code), then make the rest **additionals**. "Make additional" opens a pop-up listing the chiefs, and the additional goes under the one you pick.
-3. **Chairperson** creates each exam: class, subject, semester, start and end dates, a unique name and paper number, and which chief runs it.
+3. **Chairperson** creates each exam: class, subject, semester, start and end dates, a unique name and paper number, and which chief runs it. One chief per exam; each exam is one subject's paper, so an examination with several subjects is several exams, one chief each.
 4. **Chief** uploads the question paper and syllabus (PDF, image or text). Questions and marks are read out for correction. The chief generates **one rubric** (or uploads their own: JSON/CSV, or a marking scheme the AI structures), edits it and **approves it**. Until approval the server refuses answer sheets. Everyone in the bubble can read all of it.
 5. **Additionals** upload their own answer sheets (single, batch where the file name is the roll number, or typed). Each sheet is cleaned, read, checked and marked. Unreadable questions get no AI marks. The additional fixes the text, re-marks or enters marks, and verifies each question.
 6. **Chief** can read and edit any sheet in the bubble, and may pick a random sheet to review (or none). Marks an additional has verified can be changed, with a reason, and the original is kept. **Approving a sheet** is optional and locks it; the chief can reopen it.
@@ -148,6 +164,7 @@ Findings come from vendor pages and papers found while building this; vendor cla
 - **No AI engine has been run against a real provider in this build.** The Claude engine is tested against a fake client. The OpenAI-compatible engine (Gemini, Ollama) is tested with mocked responses and also end to end over real HTTP against a local fake model server, which proves the plumbing, the flagging and the cost tracking. "Meaning, not keywords" and real handwriting quality are unverified until you try a real model on real sheets. The Gemini preset also assumes Google's OpenAI-compatible endpoint behaves as documented; if it rejects JSON mode, CoGrade retries without it.
 - The offline baseline cannot read handwriting and does not understand paraphrase (a rich paraphrased answer tied a thin one on one sample question). It exists so the workflow runs without a key.
 - "Accept clean AI marks" is one click for a whole sheet, including the offline engine's marks. Teachers should skim first.
+- Saving keys through the app is tested with mocked provider responses and a local fake model server. The real Claude, Gemini and OpenAI endpoints have not been called. The model listing and the fallbacks for models that reject certain parameters follow the providers' documented behaviour but are unproven against the live services.
 - No "answer any N of M" questions, sub-part grouping beyond separate numbered parts, or diagrams.
 - Files live on local disk. Evaluation runs in-process background tasks, which is fine for a department but not for a whole university.
 - Demo logins are shown only in dev or when built with `VITE_DEMO_LOGINS=1`. Change the seeded passwords and `COGRADE_JWT_SECRET` before real use.

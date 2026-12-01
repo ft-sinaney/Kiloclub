@@ -6,6 +6,8 @@ ProviderError; the caller then flags the question for the teacher instead of gue
 from __future__ import annotations
 
 import base64
+import json
+import re
 from typing import Any
 
 import anthropic
@@ -16,9 +18,15 @@ from .llm import LLMProvider
 from .types import ProviderError
 
 
+# Models that accept the `effort` setting. Older ones reject it, so it is simply left out for them.
+_EFFORT_MODELS = re.compile(r"(haiku-5|sonnet-5|opus-5|opus-4-[678]|sonnet-4-6|fable|mythos)")
+
+
 class ClaudeProvider(LLMProvider):
-    def __init__(self, client: Any | None = None, model: str | None = None):
-        self.client = client or anthropic.Anthropic()
+    def __init__(self, client: Any | None = None, model: str | None = None, api_key: str | None = None,
+                 price: tuple[float, float] | None = None):
+        self.client = client or (anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic())
+        self.price = price
         self.model = model or config.MODEL or config.DEFAULT_CLAUDE_MODEL
         self.name = f"claude ({self.model})"
 
@@ -35,15 +43,20 @@ class ClaudeProvider(LLMProvider):
 
     def _complete(self, system: str, parts: list[dict], schema: dict, max_tokens: int) -> str:
         output_config: dict = {"format": {"type": "json_schema", "schema": schema}}
-        if config.CLAUDE_EFFORT:
+        if config.CLAUDE_EFFORT and _EFFORT_MODELS.search(self.model):
             output_config["effort"] = config.CLAUDE_EFFORT
+        messages = [{"role": "user", "content": self._blocks(parts)}]
         try:
-            resp = self.client.messages.create(
-                model=self.model, max_tokens=max_tokens, system=system,
-                messages=[{"role": "user", "content": self._blocks(parts)}], output_config=output_config,
-            )
+            try:
+                resp = self.client.messages.create(model=self.model, max_tokens=max_tokens, system=system,
+                                                   messages=messages, output_config=output_config)
+            except anthropic.BadRequestError:
+                # An older model may not support structured output: ask for JSON in the prompt instead.
+                resp = self.client.messages.create(
+                    model=self.model, max_tokens=max_tokens, messages=messages,
+                    system=system + "\n\nReply with ONLY a JSON object that follows this JSON Schema:\n" + json.dumps(schema))
         except anthropic.AuthenticationError as exc:
-            raise ProviderError("The AI service rejected the API key. Check ANTHROPIC_API_KEY.") from exc
+            raise ProviderError("The AI service rejected the API key. Check it in the AI engine settings.") from exc
         except anthropic.RateLimitError as exc:
             raise ProviderError("The AI service is rate-limited right now. Try again in a minute.") from exc
         except anthropic.APIConnectionError as exc:

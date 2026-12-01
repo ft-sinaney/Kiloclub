@@ -24,7 +24,8 @@ from .types import ProviderError
 
 class OpenAICompatProvider(LLMProvider):
     def __init__(self, base_url: str, api_key: str, model: str, label: str = "openai-compatible",
-                 client: httpx.Client | None = None, sleep: Callable[[float], None] = time.sleep, max_retries: int = 3):
+                 client: httpx.Client | None = None, sleep: Callable[[float], None] = time.sleep, max_retries: int = 3,
+                 price: tuple[float, float] | None = None):
         if not model:
             raise ProviderError(
                 f"Set COGRADE_MODEL to the model id to use with {label} "
@@ -33,6 +34,7 @@ class OpenAICompatProvider(LLMProvider):
         self.base_url, self.api_key, self.model = base_url.rstrip("/"), api_key, model
         self.client = client or httpx.Client(timeout=180)
         self._sleep, self._max_retries = sleep, max_retries
+        self.price = price
         self.name = f"{label} ({model})"
 
     @staticmethod
@@ -54,9 +56,17 @@ class OpenAICompatProvider(LLMProvider):
                 r = self.client.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
             except httpx.TransportError as exc:
                 raise ProviderError("Could not reach the AI service. Check the internet connection or the endpoint address.") from exc
-            if r.status_code == 400 and "response_format" in body and "response_format" in r.text:
-                body.pop("response_format")  # this endpoint has no JSON mode; the prompt still demands JSON
-                continue
+            if r.status_code == 400:
+                # Models differ in what they accept. Drop or rename the parameter the endpoint objects to and retry.
+                if "response_format" in body and "response_format" in r.text:
+                    body.pop("response_format")  # no JSON mode here; the prompt still demands JSON
+                    continue
+                if "max_tokens" in body and "max_tokens" in r.text and "max_completion_tokens" in r.text:
+                    body["max_completion_tokens"] = body.pop("max_tokens")  # newer OpenAI models
+                    continue
+                if "temperature" in body and "temperature" in r.text:
+                    body.pop("temperature")  # some models only allow the default
+                    continue
             if r.status_code in (429, 500, 502, 503, 504) and attempt < self._max_retries:
                 try:
                     delay = float(r.headers.get("retry-after", ""))

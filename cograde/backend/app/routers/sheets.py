@@ -18,7 +18,7 @@ from ..access import (
     exam_caps, exam_role, get_exam_for, require_role, require_sheet_chief, require_sheet_editor, require_sheet_read,
     require_sheet_valuer, require_valuer, sheet_caps, valuer_scope, visible_exam_filter,
 )
-from ..ai import get_provider, usage
+from ..ai import resolve_provider, usage
 from ..ai.documents import load_upload
 from ..ai.textutil import round_half
 from ..ai.types import ProviderError
@@ -213,7 +213,7 @@ def patch_answer(answer_id: int, body: AnswerPatch, user: User = Depends(current
         answer.ai_marks, answer.ai_breakdown, answer.ai_confidence, answer.ai_comment = None, [], None, ""
         answer.status, answer.flag_reasons = "flagged", ["Text was edited by a teacher; run the AI marking again or enter marks."]
     if body.regrade:
-        _regrade(db, exam, answer, question)
+        _regrade(db, user, exam, answer, question)
     if body.teacher_note is not None:
         answer.teacher_note = body.teacher_note
     if body.final_marks is not None:
@@ -237,7 +237,7 @@ def patch_answer(answer_id: int, body: AnswerPatch, user: User = Depends(current
     return answer_out(answer)
 
 
-def _regrade(db: Session, exam: Exam, answer: Answer, question) -> None:
+def _regrade(db: Session, user: User, exam: Exam, answer: Answer, question) -> None:
     if exam.status != "rubric_approved":
         raise HTTPException(status.HTTP_409_CONFLICT, "The rubric must be approved before marking.")
     if answer.status == "verified":
@@ -245,16 +245,19 @@ def _regrade(db: Session, exam: Exam, answer: Answer, question) -> None:
     from ..ai.grading import decide_flags
 
     flags = decide_flags(answer.transcript, answer.ocr_confidence, answer.attempted and bool(answer.transcript.strip()))
-    provider = get_provider()
+    try:
+        provider = resolve_provider(db, user)
+    except ProviderError as exc:
+        raise HTTPException(422, str(exc))
     with usage.track() as used:
         grade_answer(db, provider, exam, answer, question, flags)
-    answer.sheet.usage = usage.merge(answer.sheet.usage, used, getattr(provider, "model", "") or "")
+    answer.sheet.usage = usage.merge(answer.sheet.usage, used, getattr(provider, "model", "") or "", getattr(provider, "price", None))
 
 
 @router.post("/answers/{answer_id}/regrade")
 def regrade(answer_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     answer = _answer(db, user, answer_id, "editor")
-    _regrade(db, answer.sheet.exam, answer, answer.question)
+    _regrade(db, user, answer.sheet.exam, answer, answer.question)
     audit(db, user, "answer.regrade", f"answer:{answer.id}")
     db.commit()
     return answer_out(answer)
@@ -277,7 +280,15 @@ def accept_ai(sheet_id: int, user: User = Depends(current_user), db: Session = D
 
 # ---- results ---------------------------------------------------------------------------------
 
-def _results(exam: Exam, sheets: list[AnswerSheet], caps: dict | None = None) -> dict:
+def _ai_total(usages: list[dict | None]) -> dict:
+    """Tokens and cost across several usage records. Cost is None if any record has no price to count with."""
+    used = [u for u in usages if u]
+    costs = [u.get("cost_usd") for u in used]
+    return {"tokens": sum(u.get("input_tokens", 0) + u.get("output_tokens", 0) for u in used),
+            "cost_usd": None if any(c is None for c in costs) else round(sum(costs), 6)}
+
+
+def _results(exam: Exam, sheets: list[AnswerSheet], caps: dict | None = None, include_prep: bool = False) -> dict:
     qs = exam.questions
     rows = []
     for s in sorted(sheets, key=lambda s: s.roll_no):
@@ -290,11 +301,13 @@ def _results(exam: Exam, sheets: list[AnswerSheet], caps: dict | None = None) ->
                           "status": a.status if a else "pending"})
         rows.append({"sheet_id": s.id, "roll_no": s.roll_no, "student_name": s.student_name, **sheet_totals(s, exam), "marks": marks})
     finals = [r["final_total"] for r in rows if r["state"] == "finalized"]
-    used = [s.usage for s in sheets if s.usage]
-    costs = [u["cost_usd"] for u in used if u.get("cost_usd") is not None]
+    valuation = _ai_total([s.usage for s in sheets])
+    prep = _ai_total([exam.usage]) if include_prep else {"tokens": 0, "cost_usd": 0.0}   # the chief's paper + rubric work
+    both = _ai_total([*[s.usage for s in sheets], *([exam.usage] if include_prep else [])])
     stats = {"finalized": len(finals), "sheets": len(rows),
-             "tokens": sum(u.get("input_tokens", 0) + u.get("output_tokens", 0) for u in used),
-             "cost_usd": round(sum(costs), 6) if costs and len(costs) == len(used) else None,
+             "tokens": both["tokens"], "cost_usd": both["cost_usd"],
+             "valuation_tokens": valuation["tokens"], "valuation_cost_usd": valuation["cost_usd"],
+             "prep_tokens": prep["tokens"], "prep_cost_usd": prep["cost_usd"],
              "average": round(sum(finals) / len(finals), 2) if finals else None,
              "highest": max(finals) if finals else None, "lowest": min(finals) if finals else None}
     return {"exam": exam_out(exam, caps=caps), "questions": [{"id": q.id, "number": q.number, "max_marks": q.max_marks} for q in qs],
@@ -305,7 +318,9 @@ def _results(exam: Exam, sheets: list[AnswerSheet], caps: dict | None = None) ->
 def results(exam_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     exam = get_exam_for(db, user, exam_id)
     scope = valuer_scope(db, user, exam)
-    return _results(exam, [s for s in exam.sheets if scope is None or s.uploaded_by in scope], exam_caps(user, exam))
+    caps = exam_caps(user, exam)
+    include_prep = user.role == ROLE_CHAIRMAN or caps["can_prepare"]   # only those who see the whole exam see its prep cost
+    return _results(exam, [s for s in exam.sheets if scope is None or s.uploaded_by in scope], caps, include_prep)
 
 
 def _csv_cell(v) -> str:
@@ -438,7 +453,7 @@ def results_overview(user: User = Depends(current_user), db: Session = Depends(g
                                      "is_final": t["state"] == "finalized", "max_total": t["max_total"],
                                      "examiner": {"name": sh.uploader.name, "staff_id": sh.uploader.staff_id},
                                      "approved_by": sh.rechecker.name if sh.rechecker else None})
-                    exams.append({**exam_out(e), "sheets": rows})
+                    exams.append({**exam_out(e), "sheets": rows, "ai": _ai_total([e.usage, *[sh.usage for sh in e.sheets]])})
             classes.append({"id": p.id, "name": p.name, "exams": exams})
         out.append({"id": d.id, "name": d.name, "classes": classes})
     return out

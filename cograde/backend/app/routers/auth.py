@@ -44,11 +44,11 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 
 @router.get("/system")
-def system_info(user: User = Depends(current_user)):
-    """Which AI engine is active, so the UI can say so honestly."""
+def system_info(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Which AI engine this person's work will use, and whose key it is, so the UI can say so honestly."""
     try:
-        provider = ai.get_provider()
-        return {"engine": provider.name, "reads_handwriting": provider.can_read_handwriting, "error": None,
+        provider, source = ai.resolve(db, user)
+        return {"engine": provider.name, "source": source, "reads_handwriting": provider.can_read_handwriting, "error": None,
                 "ocr_threshold": config.OCR_CONFIDENCE_THRESHOLD}
     except Exception as exc:
-        return {"engine": None, "reads_handwriting": False, "error": str(exc), "ocr_threshold": config.OCR_CONFIDENCE_THRESHOLD}
+        return {"engine": None, "source": None, "reads_handwriting": False, "error": str(exc), "ocr_threshold": config.OCR_CONFIDENCE_THRESHOLD}

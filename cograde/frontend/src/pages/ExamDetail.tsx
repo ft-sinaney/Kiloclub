@@ -427,7 +427,8 @@ function ResultsTab({ exam }: { exam: Exam }) {
       {st.tokens > 0 && (
         <p className="text-sm text-ink-600">
           AI usage for this exam so far: <strong className="text-ink">{fmtTokens(st.tokens)} tokens {fmtCost(st.cost_usd)}</strong>
-          {st.cost_usd === null ? " (set the model's price to see cost)" : st.sheets > 0 && <> · about {fmtCost(st.cost_usd / st.sheets)} per sheet</>}
+          {st.prep_tokens > 0 && <> · paper and rubric {fmtTokens(st.prep_tokens)} {fmtCost(st.prep_cost_usd)}, valuation {fmtTokens(st.valuation_tokens)} {fmtCost(st.valuation_cost_usd)}</>}
+          {st.cost_usd === null ? " (set the model's price in AI engine settings to see cost)" : st.sheets > 0 && <> · about {fmtCost(st.valuation_cost_usd !== null ? st.valuation_cost_usd / st.sheets : null)} per sheet</>}
         </p>
       )}
       <p className="text-xs text-ink-600">Marks in brackets are AI suggestions that a teacher has not verified yet. ⚑ means the question needs a teacher. Totals appear only when every question is verified.</p>

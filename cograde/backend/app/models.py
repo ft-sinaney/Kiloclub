@@ -101,6 +101,8 @@ class Exam(Base):
     rubric_approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     rubric_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     subject: Mapped[Subject] = relationship(back_populates="exams")
+    # AI tokens and cost spent preparing the exam (reading the paper, building the rubric); sheets track their own.
+    usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     chief: Mapped["User | None"] = relationship(foreign_keys=[chief_id])
     questions: Mapped[list["Question"]] = relationship(
         back_populates="exam", cascade="all, delete-orphan", order_by="Question.position"
@@ -194,3 +196,22 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(60))
     target: Mapped[str] = mapped_column(String(80))
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class AiSetting(Base):
+    """An AI engine configured in the app. scope 'user': one teacher's own key. scope 'camp': the default the admin
+    sets for everyone who has no key of their own. The key is stored encrypted and is never sent back to anyone."""
+
+    __tablename__ = "ai_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scope: Mapped[str] = mapped_column(String(10))  # user | camp
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, unique=True)
+    provider: Mapped[str] = mapped_column(String(20))  # claude | gemini | openai | custom (custom: camp scope only)
+    model: Mapped[str] = mapped_column(String(120), default="")
+    base_url: Mapped[str] = mapped_column(String(300), default="")  # custom only
+    api_key_enc: Mapped[str] = mapped_column(Text, default="")
+    key_hint: Mapped[str] = mapped_column(String(12), default="")  # last 4 characters, for display
+    price_in: Mapped[float | None] = mapped_column(Float, nullable=True)  # USD per million tokens, optional
+    price_out: Mapped[float | None] = mapped_column(Float, nullable=True)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

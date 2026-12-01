@@ -10,7 +10,7 @@ from sqlalchemy import inspect, text
 
 from . import config
 from .db import Base, engine
-from .routers import auth, camp, exams, org, sheets
+from .routers import ai_settings, auth, camp, exams, org, sheets
 
 
 @asynccontextmanager
@@ -23,7 +23,7 @@ async def lifespan(_app: FastAPI):
 
 NEW_COLUMNS = {
     "users": [("staff_id", "VARCHAR(20)"), ("camp_role", "VARCHAR(20)"), ("chief_code", "VARCHAR(20)"), ("chief_id", "INTEGER")],
-    "exams": [("paper_number", "VARCHAR(40)"), ("chief_id", "INTEGER"), ("semester", "INTEGER"), ("start_date", "DATE"), ("end_date", "DATE")],
+    "exams": [("paper_number", "VARCHAR(40)"), ("chief_id", "INTEGER"), ("semester", "INTEGER"), ("start_date", "DATE"), ("end_date", "DATE"), ("usage", "JSON")],
     "answer_sheets": [("usage", "JSON"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME"), ("recheck_note", "TEXT DEFAULT ''")],
     "answers": [("original_marks", "FLOAT"), ("recheck_note", "TEXT DEFAULT ''"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME")],
 }
@@ -64,7 +64,7 @@ def _backfill_ids() -> None:
 
 
 app = FastAPI(title="CoGrade", version="0.1.0", lifespan=lifespan)
-for r in (auth.router, org.router, camp.router, exams.router, sheets.router):
+for r in (auth.router, org.router, camp.router, ai_settings.router, exams.router, sheets.router):
     app.include_router(r)
 
 

@@ -3,6 +3,7 @@ import { useAuth } from "./auth";
 import Layout from "./components/Layout";
 import { Spinner } from "./components/ui";
 import Admin from "./pages/Admin";
+import AiSettingsPage from "./pages/AiSettings";
 import Camp from "./pages/Camp";
 import Dashboard from "./pages/Dashboard";
 import ExamDetail from "./pages/ExamDetail";
@@ -25,6 +26,7 @@ export default function App() {
         {!admin && <Route path="exams" element={<Exams />} />}
         {!admin && <Route path="exams/:examId" element={<ExamDetail />} />}
         {!admin && <Route path="sheets/:sheetId" element={<SheetReview />} />}
+        {!chair && <Route path="ai" element={<AiSettingsPage />} />}
         {chair && <Route path="results" element={<Results />} />}
         {chair && <Route path="team" element={<Camp />} />}
         {chair && <Route path="setup" element={<Setup />} />}
