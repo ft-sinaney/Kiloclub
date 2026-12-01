@@ -10,26 +10,53 @@ from sqlalchemy import inspect, text
 
 from . import config
 from .db import Base, engine
-from .routers import auth, exams, org, sheets
+from .routers import auth, camp, exams, org, sheets
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     _add_missing_columns()
+    _migrate_legacy_roles()
     yield
+
+
+NEW_COLUMNS = {
+    "answer_sheets": [("usage", "JSON"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME"), ("recheck_note", "TEXT DEFAULT ''")],
+    "answers": [("original_marks", "FLOAT"), ("recheck_note", "TEXT DEFAULT ''"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME")],
+}
 
 
 def _add_missing_columns() -> None:
     """Tiny forward-only migration so databases created by an earlier version keep working."""
-    cols = {c["name"] for c in inspect(engine).get_columns("answer_sheets")}
-    if "usage" not in cols:
+    insp = inspect(engine)
+    for table, cols in NEW_COLUMNS.items():
+        have = {c["name"] for c in insp.get_columns(table)}
         with engine.begin() as conn:
-            conn.execute(text("ALTER TABLE answer_sheets ADD COLUMN usage JSON"))
+            for name, ddl in cols:
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
+def _migrate_legacy_roles() -> None:
+    """Databases from the principal / HOD / teacher version: principal -> chairman, HOD -> teacher in the pool,
+    and each teacher's subject links -> 'additional' assignments (the chairman then places chiefs)."""
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        roles = set(conn.execute(text("SELECT DISTINCT role FROM users")).scalars())
+        if "chief" in roles:
+            conn.execute(text("UPDATE users SET role='chairman' WHERE role='chief'"))
+        if "hod" in roles:
+            conn.execute(text("UPDATE users SET role='teacher' WHERE role='hod'"))
+        if insp.has_table("teacher_subjects"):
+            conn.execute(text(
+                "INSERT OR IGNORE INTO assignments (subject_id, user_id, camp_role, chief_id, assigned_at) "
+                "SELECT subject_id, teacher_id, 'additional', NULL, CURRENT_TIMESTAMP FROM teacher_subjects"))
+            conn.execute(text("DROP TABLE teacher_subjects"))
 
 
 app = FastAPI(title="CoGrade", version="0.1.0", lifespan=lifespan)
-for r in (auth.router, org.router, exams.router, sheets.router):
+for r in (auth.router, org.router, camp.router, exams.router, sheets.router):
     app.include_router(r)
 
 

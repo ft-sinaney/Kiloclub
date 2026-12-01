@@ -27,6 +27,8 @@ def answer_out(a: Answer, include_markers: bool = True) -> dict:
         "ai_comment": a.ai_comment, "graded_rubric_version": a.graded_rubric_version,
         "final_marks": a.final_marks, "teacher_note": a.teacher_note,
         "reviewed_by": a.reviewed_by, "reviewed_at": a.reviewed_at,
+        "original_marks": a.original_marks, "recheck_note": a.recheck_note,
+        "rechecked_by": a.rechecker.name if a.rechecker else None, "rechecked_at": a.rechecked_at,
     }
     if include_markers:
         m = analyse_markers(a.transcript or "")
@@ -75,6 +77,9 @@ def sheet_out(sheet: AnswerSheet, exam: Exam, detail: bool = False) -> dict:
         "status": sheet.status, "error": sheet.error, "engine": sheet.engine, "created_at": sheet.created_at,
         "evaluated_at": sheet.evaluated_at, "page_count": len(sheet.pages), "uploaded_by": sheet.uploaded_by,
         "has_typed_text": bool(sheet.typed_text), "usage": sheet.usage, **sheet_totals(sheet, exam),
+        "valuer": {"id": sheet.uploaded_by, "name": sheet.uploader.name},
+        "rechecked_by": sheet.rechecker.name if sheet.rechecker else None, "rechecked_at": sheet.rechecked_at,
+        "recheck_note": sheet.recheck_note, "recheck_changes": sum(1 for a in sheet.answers if a.original_marks is not None),
     }
     if detail:
         by_q = {a.question_id: a for a in sheet.answers}
@@ -83,7 +88,7 @@ def sheet_out(sheet: AnswerSheet, exam: Exam, detail: bool = False) -> dict:
     return d
 
 
-def exam_out(exam: Exam, detail: bool = False) -> dict:
+def exam_out(exam: Exam, detail: bool = False, caps: dict | None = None) -> dict:
     sheets = exam.sheets
     d = {
         "id": exam.id, "title": exam.title, "subject_id": exam.subject_id, "subject": exam.subject.name,
@@ -97,6 +102,8 @@ def exam_out(exam: Exam, detail: bool = False) -> dict:
         "has_question_paper": bool(exam.qp_text.strip() or exam.qp_pages),
         "qp_page_count": len(exam.qp_pages), "syllabus_page_count": len(exam.syllabus_pages),
     }
+    if caps:
+        d.update(caps)
     if detail:
         d["questions"] = [question_out(q) for q in exam.questions]
         d["rubric_problems"] = rubric_problems(exam.questions) if exam.questions and any(q.rubric for q in exam.questions) else []

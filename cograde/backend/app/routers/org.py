@@ -1,78 +1,125 @@
-"""Organisation structure: departments, HODs, programs, subjects, teachers.
+"""Accounts and the paper catalog (admin). Departments -> classes -> papers (subjects).
 
-chief: creates departments and HOD accounts (setup only; otherwise view-only)
-hod:   creates programs, subjects, teacher accounts and teacher<->subject assignments in their department
+The admin creates users (admin, chairman, teacher) and the catalog. Who works on which paper is decided by the
+chairman in camp.py, not here.
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..access import ROLE_CHIEF, ROLE_HOD, ROLE_TEACHER, can_write_subject, require_role, visible_subject_ids
+from ..access import camp_role, require_role, visible_subject_ids
 from ..db import get_db
-from ..models import Department, Program, Subject, TeacherSubject, User
+from ..models import (
+    CAMP_ADDITIONAL, CAMP_CHIEF, ROLE_ADMIN, ROLE_CHAIRMAN, ROLE_TEACHER, ROLES, Assignment, Department, Program, Subject, User,
+)
+from ..routers.exams import audit
 from ..security import current_user, hash_password
 from ..serializers import user_out
 
 router = APIRouter(prefix="/api/org", tags=["organisation"])
 
 
-def _subject_out(db: Session, user: User, s: Subject) -> dict:
-    teachers = db.scalars(select(User).join(TeacherSubject, TeacherSubject.teacher_id == User.id).where(TeacherSubject.subject_id == s.id)).all()
-    return {"id": s.id, "name": s.name, "code": s.code, "semester": s.semester, "program_id": s.program_id,
-            "program": s.program.name, "department_id": s.program.department_id, "department": s.program.department.name,
-            "can_write": can_write_subject(db, user, s), "teachers": [{"id": t.id, "name": t.name} for t in teachers]}
+def subject_out(db: Session, user: User, s: Subject) -> dict:
+    rows = db.execute(select(Assignment, User).join(User, User.id == Assignment.user_id).where(Assignment.subject_id == s.id)).all()
+    return {
+        "id": s.id, "name": s.name, "code": s.code, "semester": s.semester, "program_id": s.program_id,
+        "program": s.program.name, "department_id": s.program.department_id, "department": s.program.department.name,
+        "my_role": camp_role(db, user, s.id),
+        "chiefs": [{"id": u.id, "name": u.name} for a, u in rows if a.camp_role == CAMP_CHIEF],
+        "additionals": [{"id": u.id, "name": u.name} for a, u in rows if a.camp_role == CAMP_ADDITIONAL],
+    }
 
 
-@router.get("/tree")
-def tree(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Departments -> programs -> subjects the caller may see."""
-    ids = visible_subject_ids(db, user)
-    out = []
-    for dept in db.scalars(select(Department).order_by(Department.name)).all():
-        hods = db.scalars(select(User).where(User.role == ROLE_HOD, User.department_id == dept.id)).all()
-        if user.role == ROLE_HOD and dept.id != user.department_id:
-            continue
-        progs = []
-        for p in dept.programs:
-            subs = [_subject_out(db, user, s) for s in p.subjects if ids is None or s.id in ids]
-            if user.role == ROLE_TEACHER and not subs:
-                continue
-            progs.append({"id": p.id, "name": p.name, "subjects": subs})
-        if user.role == ROLE_TEACHER and not progs:
-            continue
-        out.append({"id": dept.id, "name": dept.name, "hods": [{"id": h.id, "name": h.name, "email": h.email} for h in hods], "programs": progs})
-    return out
+@router.get("/catalog")
+def catalog(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Departments -> classes -> papers, with the team on each paper. Admin and chairman."""
+    require_role(user, ROLE_ADMIN, ROLE_CHAIRMAN)
+    return [
+        {"id": d.id, "name": d.name,
+         "programs": [{"id": p.id, "name": p.name, "subjects": [subject_out(db, user, s) for s in p.subjects]} for p in d.programs]}
+        for d in db.scalars(select(Department).order_by(Department.name)).all()
+    ]
 
 
 @router.get("/subjects")
 def subjects(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    ids = visible_subject_ids(db, user)
-    q = select(Subject)
-    if ids is not None:
-        q = q.where(Subject.id.in_(ids or {-1}))
-    return [_subject_out(db, user, s) for s in db.scalars(q.order_by(Subject.name)).all()]
+    """Papers the user works on (admin: all papers, for catalog work)."""
+    q = select(Subject).order_by(Subject.name)
+    if user.role == ROLE_ADMIN:
+        pass
+    else:
+        ids = visible_subject_ids(db, user)
+        if ids is not None:
+            q = q.where(Subject.id.in_(ids or {-1}))
+    return [subject_out(db, user, s) for s in db.scalars(q).all()]
 
 
-@router.get("/teachers")
-def teachers(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_role(user, ROLE_CHIEF, ROLE_HOD)
-    q = select(User).where(User.role == ROLE_TEACHER)
-    if user.role == ROLE_HOD:
-        q = q.where(User.department_id == user.department_id)
-    return [user_out(u) for u in db.scalars(q.order_by(User.name)).all()]
+@router.get("/users")
+def list_users(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_role(user, ROLE_ADMIN)
+    return [{**user_out(u), "active": u.active} for u in db.scalars(select(User).order_by(User.role, User.name)).all()]
 
 
-class DepartmentIn(BaseModel):
+class UserIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=5, max_length=200)
+    password: str = Field(min_length=8, max_length=72)
+    role: str
+    department_id: int | None = None
+
+
+@router.post("/users", status_code=201)
+def create_user(body: UserIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_role(user, ROLE_ADMIN)
+    if body.role not in ROLES:
+        raise HTTPException(422, f"Role must be one of: {', '.join(ROLES)}")
+    if "@" not in body.email:
+        raise HTTPException(422, "Enter a valid email address")
+    if body.department_id is not None and db.get(Department, body.department_id) is None:
+        raise HTTPException(422, "Unknown department")
+    new = User(name=body.name.strip(), email=body.email.strip().lower(), password_hash=hash_password(body.password),
+               role=body.role, department_id=body.department_id)
+    db.add(new)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "That email is already registered")
+    audit(db, user, "user.create", f"user:{new.id}", role=new.role)
+    db.commit()
+    return user_out(new)
+
+
+class UserPatch(BaseModel):
+    active: bool
+
+
+@router.patch("/users/{user_id}")
+def set_active(user_id: int, body: UserPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Disable or re-enable an account (accounts are never deleted: marks and audit entries refer to them)."""
+    require_role(user, ROLE_ADMIN)
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id and not body.active:
+        raise HTTPException(409, "You cannot disable your own account")
+    target.active = body.active
+    audit(db, user, "user.active", f"user:{target.id}", active=body.active)
+    db.commit()
+    return {**user_out(target), "active": target.active}
+
+
+class NameIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
 
 
 @router.post("/departments", status_code=201)
-def create_department(body: DepartmentIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_role(user, ROLE_CHIEF)
+def create_department(body: NameIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_role(user, ROLE_ADMIN)
     dept = Department(name=body.name.strip())
     db.add(dept)
     try:
@@ -83,50 +130,23 @@ def create_department(body: DepartmentIn, user: User = Depends(current_user), db
     return {"id": dept.id, "name": dept.name}
 
 
-class UserIn(BaseModel):
-    name: str = Field(min_length=2, max_length=120)
-    email: str = Field(min_length=5, max_length=200)
-    password: str = Field(min_length=8, max_length=72)
-    department_id: int | None = None
-
-
-@router.post("/users", status_code=201)
-def create_user(body: UserIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Chief creates an HOD (needs department_id). HOD creates a teacher in their own department."""
-    require_role(user, ROLE_CHIEF, ROLE_HOD)
-    if user.role == ROLE_CHIEF:
-        role, dept_id = ROLE_HOD, body.department_id
-        if dept_id is None or db.get(Department, dept_id) is None:
-            raise HTTPException(422, "Choose a department for the new HOD")
-    else:
-        role, dept_id = ROLE_TEACHER, user.department_id
-    if "@" not in body.email:
-        raise HTTPException(422, "Enter a valid email address")
-    new = User(name=body.name.strip(), email=body.email.strip().lower(), password_hash=hash_password(body.password),
-               role=role, department_id=dept_id)
-    db.add(new)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "That email is already registered")
-    return user_out(new)
-
-
 class ProgramIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
+    department_id: int
 
 
 @router.post("/programs", status_code=201)
 def create_program(body: ProgramIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_role(user, ROLE_HOD)
-    prog = Program(name=body.name.strip(), department_id=user.department_id)
+    require_role(user, ROLE_ADMIN)
+    if db.get(Department, body.department_id) is None:
+        raise HTTPException(422, "Unknown department")
+    prog = Program(name=body.name.strip(), department_id=body.department_id)
     db.add(prog)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "That class already exists in your department")
+        raise HTTPException(status.HTTP_409_CONFLICT, "That class already exists in the department")
     return {"id": prog.id, "name": prog.name}
 
 
@@ -139,45 +159,23 @@ class SubjectIn(BaseModel):
 
 @router.post("/subjects", status_code=201)
 def create_subject(body: SubjectIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_role(user, ROLE_HOD)
+    require_role(user, ROLE_ADMIN)
     prog = db.get(Program, body.program_id)
-    if prog is None or prog.department_id != user.department_id:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "That class is not in your department")
+    if prog is None:
+        raise HTTPException(422, "Unknown class")
     sub = Subject(name=body.name.strip(), code=body.code.strip(), semester=body.semester, program_id=prog.id)
     db.add(sub)
     db.commit()
-    return _subject_out(db, user, sub)
+    return subject_out(db, user, sub)
 
 
-class AssignIn(BaseModel):
-    teacher_id: int
-
-
-def _hod_subject(db: Session, user: User, subject_id: int) -> Subject:
-    require_role(user, ROLE_HOD)
-    sub = db.get(Subject, subject_id)
-    if sub is None or sub.program.department_id != user.department_id:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "That subject is not in your department")
-    return sub
-
-
-@router.post("/subjects/{subject_id}/teachers", status_code=201)
-def assign_teacher(subject_id: int, body: AssignIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    sub = _hod_subject(db, user, subject_id)
-    teacher = db.get(User, body.teacher_id)
-    if teacher is None or teacher.role != ROLE_TEACHER or teacher.department_id != user.department_id:
-        raise HTTPException(422, "Choose a teacher from your department")
-    if db.get(TeacherSubject, (teacher.id, sub.id)) is None:
-        db.add(TeacherSubject(teacher_id=teacher.id, subject_id=sub.id))
-        db.commit()
-    return _subject_out(db, user, sub)
-
-
-@router.delete("/subjects/{subject_id}/teachers/{teacher_id}")
-def unassign_teacher(subject_id: int, teacher_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    sub = _hod_subject(db, user, subject_id)
-    link = db.get(TeacherSubject, (teacher_id, sub.id))
-    if link:
-        db.delete(link)
-        db.commit()
-    return _subject_out(db, user, sub)
+@router.get("/summary")
+def admin_summary(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Counts only. Admins never see exam content or marks."""
+    require_role(user, ROLE_ADMIN)
+    by_role = dict(db.execute(select(User.role, func.count()).where(User.active.is_(True)).group_by(User.role)).all())
+    subjects_n = db.scalar(select(func.count()).select_from(Subject)) or 0
+    staffed = db.scalar(select(func.count(func.distinct(Assignment.subject_id))).where(Assignment.camp_role == CAMP_CHIEF)) or 0
+    return {"users": {r: by_role.get(r, 0) for r in ROLES}, "papers": subjects_n, "papers_with_chief": staffed,
+            "unassigned_teachers": db.scalar(select(func.count()).select_from(User).where(
+                User.role == ROLE_TEACHER, User.active.is_(True), ~User.id.in_(select(Assignment.user_id)))) or 0}

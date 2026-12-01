@@ -7,11 +7,18 @@ from sqlalchemy.orm import Session
 
 from .. import ai, config
 from ..db import get_db
-from ..models import User
+from ..models import Assignment, Subject, User
 from ..security import create_token, current_user, verify_password
 from ..serializers import user_out
 
 router = APIRouter(prefix="/api", tags=["auth"])
+
+
+def user_view(db: Session, u: User) -> dict:
+    """The user plus their camp roles, so the UI can show 'Chief of Operating Systems' and the right menus."""
+    rows = db.execute(select(Assignment, Subject).join(Subject, Subject.id == Assignment.subject_id)
+                      .where(Assignment.user_id == u.id).order_by(Subject.name)).all()
+    return {**user_out(u), "assignments": [{"subject_id": s.id, "subject": s.name, "camp_role": a.camp_role} for a, s in rows]}
 
 
 class LoginIn(BaseModel):
@@ -25,12 +32,12 @@ def login(body: LoginIn, db: Session = Depends(get_db)):
     # same message for unknown user and wrong password
     if user is None or not user.active or not verify_password(body.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect email or password")
-    return {"token": create_token(user), "user": user_out(user)}
+    return {"token": create_token(user), "user": user_view(db, user)}
 
 
 @router.get("/auth/me")
-def me(user: User = Depends(current_user)):
-    return user_out(user)
+def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return user_view(db, user)
 
 
 @router.get("/system")

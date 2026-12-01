@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import config
-from ..access import get_exam_for, require_write, visible_subject_ids
+from ..access import exam_caps, get_exam_for, require_prepare, visible_subject_ids
 from ..ai import get_provider
 from ..ai.documents import load_upload
 from ..ai.types import ProviderError, QuestionSpec
@@ -19,6 +19,10 @@ from ..models import AuditLog, Exam, Question, Subject, User
 from ..rubric import CSV_TEMPLATE, normalize_criteria, parse_rubric_csv, parse_rubric_json, rubric_problems
 from ..security import current_user
 from ..serializers import exam_out
+
+
+def exam_view(db: Session, user: User, exam: Exam, detail: bool = True) -> dict:
+    return exam_out(exam, detail=detail, caps=exam_caps(db, user, exam))
 
 router = APIRouter(prefix="/api", tags=["exams"])
 
@@ -108,7 +112,7 @@ def list_exams(subject_id: int | None = None, user: User = Depends(current_user)
         q = q.where(Exam.subject_id.in_(ids or {-1}))
     if subject_id is not None:
         q = q.where(Exam.subject_id == subject_id)
-    return [exam_out(e) for e in db.scalars(q).all()]
+    return [exam_view(db, user, e, detail=False) for e in db.scalars(q).all()]
 
 
 @router.post("/exams", status_code=201)
@@ -120,7 +124,7 @@ async def create_exam(
     subject = db.get(Subject, subject_id)
     if subject is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
-    require_write(db, user, subject)
+    require_prepare(db, user, subject)
     if not title.strip():
         raise HTTPException(422, "Give the exam a title")
     qp_up, syl_up = await _read_uploads(qp_files), await _read_uploads(syllabus_files)
@@ -136,12 +140,12 @@ async def create_exam(
     warning = _analyse(exam) if (exam.qp_text.strip() or exam.qp_pages) else None
     audit(db, user, "exam.create", f"exam:{exam.id}", title=exam.title)
     db.commit()
-    return {**exam_out(exam, detail=True), "warning": warning}
+    return {**exam_view(db, user, exam), "warning": warning}
 
 
 @router.get("/exams/{exam_id}")
 def get_exam(exam_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return exam_out(get_exam_for(db, user, exam_id), detail=True)
+    return exam_view(db, user, get_exam_for(db, user, exam_id))
 
 
 @router.post("/exams/{exam_id}/papers")
@@ -166,7 +170,7 @@ async def upload_papers(
     warning = _analyse(exam) if (new_qp or reanalyse) else None
     audit(db, user, "exam.papers", f"exam:{exam.id}", qp=bool(new_qp), syllabus=bool(new_syl))
     db.commit()
-    return {**exam_out(exam, detail=True), "warning": warning}
+    return {**exam_view(db, user, exam), "warning": warning}
 
 
 class QuestionIn(BaseModel):
@@ -200,7 +204,7 @@ def put_questions(exam_id: int, body: QuestionsIn, user: User = Depends(current_
         exam.status = "rubric_draft"
     audit(db, user, "exam.questions", f"exam:{exam.id}", count=len(body.questions))
     db.commit()
-    return exam_out(exam, detail=True)
+    return exam_view(db, user, exam)
 
 
 # ---- rubric --------------------------------------------------------------------------------
@@ -238,7 +242,7 @@ def generate_rubric(exam_id: int, user: User = Depends(current_user), db: Sessio
     _set_rubric(exam, {k.lower().lstrip("q"): v for k, v in result.items()}, "ai", fit=True)
     audit(db, user, "rubric.generate", f"exam:{exam.id}", engine=get_provider().name)
     db.commit()
-    return exam_out(exam, detail=True)
+    return exam_view(db, user, exam)
 
 
 class CriterionIn(BaseModel):
@@ -270,7 +274,7 @@ def put_rubric(exam_id: int, body: RubricIn, user: User = Depends(current_user),
     _set_rubric(exam, {rq.number.lower().lstrip("q"): [c.model_dump() for c in rq.criteria] for rq in body.questions}, "edited", fit=False)
     audit(db, user, "rubric.edit", f"exam:{exam.id}")
     db.commit()
-    return exam_out(exam, detail=True)
+    return exam_view(db, user, exam)
 
 
 @router.get("/rubric/template.csv")
@@ -309,7 +313,7 @@ async def upload_rubric(exam_id: int, file: UploadFile = File(...), user: User =
     _set_rubric(exam, by_num, "upload", fit=fit)
     audit(db, user, "rubric.upload", f"exam:{exam.id}", file=name)
     db.commit()
-    return exam_out(exam, detail=True)
+    return exam_view(db, user, exam)
 
 
 @router.post("/exams/{exam_id}/rubric/approve")
@@ -325,7 +329,7 @@ def approve_rubric(exam_id: int, user: User = Depends(current_user), db: Session
     exam.rubric_approved_at = datetime.now(timezone.utc)
     audit(db, user, "rubric.approve", f"exam:{exam.id}", version=exam.rubric_version)
     db.commit()
-    return exam_out(exam, detail=True)
+    return exam_view(db, user, exam)
 
 
 @router.get("/exams/{exam_id}/pages/{kind}/{n}")

@@ -1,6 +1,7 @@
-"""Create the demo organisation. Usage:  python -m app.seed [--reset]
+"""Create the demo camp. Usage:  python -m app.seed [--reset]
 
-Principal (chief) -> 2 departments (HODs) -> 4 classes -> subjects -> teachers.
+admin -> accounts and the paper catalog.   chairman -> builds the team for each paper from all teachers.
+Per paper: a chief (prepares the paper and rubric, rechecks) and additionals (valuate sheets).
 Every demo account uses the password printed below. Change them before any real use.
 """
 from __future__ import annotations
@@ -11,7 +12,7 @@ from sqlalchemy import select
 
 from . import config
 from .db import Base, SessionLocal, engine
-from .models import Department, Program, Subject, TeacherSubject, User
+from .models import Assignment, Department, Program, Subject, User
 from .security import hash_password
 
 DEMO_PASSWORD = "cograde123"
@@ -27,14 +28,26 @@ def seed(reset: bool = False) -> None:
             print("Database already has users; use --reset to start over.")
             return
         pw = hash_password(DEMO_PASSWORD)
-        db.add(User(name="Dr. Meera Nair (Principal)", email="principal@cograde.test", password_hash=pw, role="chief"))
         cs, com = Department(name="Computer Science"), Department(name="Commerce")
         db.add_all([cs, com])
         db.flush()
-        db.add_all([
-            User(name="Prof. Rajan Menon (HOD, CS)", email="hod.cs@cograde.test", password_hash=pw, role="hod", department_id=cs.id),
-            User(name="Prof. Latha Pillai (HOD, Commerce)", email="hod.commerce@cograde.test", password_hash=pw, role="hod", department_id=com.id),
-        ])
+
+        def user(name, email, role, dept=None):
+            u = User(name=name, email=f"{email}@cograde.test", password_hash=pw, role=role, department_id=dept.id if dept else None)
+            db.add(u)
+            db.flush()
+            return u
+
+        user("System Admin", "admin", "admin")
+        chairman = user("Dr. Meera Nair (Chairman)", "chairman", "chairman")
+        rajan = user("Prof. Rajan Menon", "rajan", "teacher", cs)
+        gopal = user("Prof. Gopal Iyer", "gopal", "teacher", cs)
+        anupama = user("Anupama M", "anupama", "teacher", cs)
+        joseph = user("Joseph Thomas", "joseph", "teacher", cs)
+        divya = user("Divya Krishnan", "divya", "teacher", cs)
+        user("Suresh Babu", "suresh", "teacher", com)   # in the pool, not yet assigned
+        user("Nisha Varghese", "nisha", "teacher", com)  # in the pool, not yet assigned
+
         progs = {n: Program(name=n, department_id=d.id) for n, d in
                  [("BSc CS", cs), ("BCA", cs), ("BCom CA", com), ("BCom Finance", com)]}
         db.add_all(progs.values())
@@ -47,23 +60,24 @@ def seed(reset: bool = False) -> None:
         }
         db.add_all(subs.values())
         db.flush()
-        teachers = {
-            "anupama": ("Anupama M", cs, ["os"]),
-            "joseph": ("Joseph Thomas", cs, ["os"]),       # shares Operating Systems with Anupama
-            "divya": ("Divya Krishnan", cs, ["ds"]),
-            "suresh": ("Suresh Babu", com, ["fa"]),
-            "nisha": ("Nisha Varghese", com, ["cf"]),
-        }
-        for key, (name, dept, subject_keys) in teachers.items():
-            t = User(name=name, email=f"{key}@cograde.test", password_hash=pw, role="teacher", department_id=dept.id)
-            db.add(t)
-            db.flush()
-            for sk in subject_keys:
-                db.add(TeacherSubject(teacher_id=t.id, subject_id=subs[sk].id))
+
+        def assign(subject, teacher, role, chief=None):
+            db.add(Assignment(subject_id=subject.id, user_id=teacher.id, camp_role=role,
+                              chief_id=chief.id if chief else None, assigned_by=chairman.id))
+
+        # Operating Systems: Rajan is chief; Anupama and Joseph valuate under him
+        assign(subs["os"], rajan, "chief")
+        assign(subs["os"], anupama, "additional", rajan)
+        assign(subs["os"], joseph, "additional", rajan)
+        # Data Structures: Gopal is chief; Divya valuates
+        assign(subs["ds"], gopal, "chief")
+        assign(subs["ds"], divya, "additional", gopal)
+        # Financial Accounting and Corporate Finance have no team yet: the chairman assigns one
         db.commit()
         print(f"Seeded. All demo accounts use password: {DEMO_PASSWORD}")
-        for email in ["principal", "hod.cs", "hod.commerce", "anupama", "joseph", "divya", "suresh", "nisha"]:
-            print(f"  {email}@cograde.test")
+        print("  admin@  chairman@  rajan@ (chief, Operating Systems)  gopal@ (chief, Data Structures)")
+        print("  anupama@, joseph@ (additionals, Operating Systems)  divya@ (additional, Data Structures)")
+        print("  suresh@, nisha@ (teachers in the pool, unassigned)    all @cograde.test")
     finally:
         db.close()
 

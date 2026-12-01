@@ -18,10 +18,15 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-ROLE_CHIEF = "chief"
-ROLE_HOD = "hod"
+# Account roles. "chief" and "additional" are NOT account types: the chairman assigns them per paper
+# (see Assignment), so the same teacher can be chief for one paper and an additional for another.
+ROLE_ADMIN = "admin"
+ROLE_CHAIRMAN = "chairman"
 ROLE_TEACHER = "teacher"
-ROLES = (ROLE_CHIEF, ROLE_HOD, ROLE_TEACHER)
+ROLES = (ROLE_ADMIN, ROLE_CHAIRMAN, ROLE_TEACHER)
+
+CAMP_CHIEF = "chief"
+CAMP_ADDITIONAL = "additional"
 
 
 class Department(Base):
@@ -52,10 +57,25 @@ class Subject(Base):
     exams: Mapped[list["Exam"]] = relationship(back_populates="subject", cascade="all, delete-orphan")
 
 
-class TeacherSubject(Base):
-    __tablename__ = "teacher_subjects"
-    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"), primary_key=True)
+class Assignment(Base):
+    """A teacher's camp role on one paper (subject), set by the chairman.
+
+    chief       heads the paper's valuation: prepares the paper and rubric, rechecks additionals' sheets
+    additional  valuates answer sheets; `chief_id` is the chief this additional reports to (None = any chief
+                of the paper may recheck their sheets)
+    """
+
+    __tablename__ = "assignments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    camp_role: Mapped[str] = mapped_column(String(20))
+    chief_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    assigned_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    subject: Mapped[Subject] = relationship()
+    user: Mapped["User"] = relationship(foreign_keys=[user_id])
+    __table_args__ = (UniqueConstraint("subject_id", "user_id"),)
 
 
 class User(Base):
@@ -68,7 +88,6 @@ class User(Base):
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     department: Mapped[Department | None] = relationship()
-    subjects: Mapped[list[Subject]] = relationship(secondary="teacher_subjects")
 
 
 class Exam(Base):
@@ -129,6 +148,12 @@ class AnswerSheet(Base):
     engine: Mapped[str] = mapped_column(String(60), default="")
     # AI tokens, calls and estimated cost spent on this sheet: {input_tokens, output_tokens, calls, cost_usd, model}
     usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Set when a chief confirms the whole sheet after rechecking; locks the additional's edits.
+    rechecked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    rechecked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recheck_note: Mapped[str] = mapped_column(Text, default="")
+    uploader: Mapped[User] = relationship(foreign_keys=[uploaded_by])
+    rechecker: Mapped[User | None] = relationship(foreign_keys=[rechecked_by])
     exam: Mapped[Exam] = relationship(back_populates="sheets")
     answers: Mapped[list["Answer"]] = relationship(
         back_populates="sheet", cascade="all, delete-orphan", order_by="Answer.question_id"
@@ -154,9 +179,15 @@ class Answer(Base):
     ai_comment: Mapped[str] = mapped_column(Text, default="")
     graded_rubric_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     final_marks: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Chief recheck: the additional's verified marks are kept here the first time a chief changes them.
+    original_marks: Mapped[float | None] = mapped_column(Float, nullable=True)
+    recheck_note: Mapped[str] = mapped_column(Text, default="")
+    rechecked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    rechecked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     teacher_note: Mapped[str] = mapped_column(Text, default="")
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rechecker: Mapped[User | None] = relationship(foreign_keys=[rechecked_by])
     sheet: Mapped[AnswerSheet] = relationship(back_populates="answers")
     question: Mapped[Question] = relationship()
     __table_args__ = (UniqueConstraint("sheet_id", "question_id"),)
