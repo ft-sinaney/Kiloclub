@@ -7,7 +7,7 @@ from .rubric import rubric_problems
 
 
 def user_out(u: User) -> dict:
-    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role,
+    return {"id": u.id, "name": u.name, "email": u.email, "staff_id": u.staff_id, "role": u.role,
             "department_id": u.department_id, "department": u.department.name if u.department else None}
 
 
@@ -77,7 +77,7 @@ def sheet_out(sheet: AnswerSheet, exam: Exam, detail: bool = False) -> dict:
         "status": sheet.status, "error": sheet.error, "engine": sheet.engine, "created_at": sheet.created_at,
         "evaluated_at": sheet.evaluated_at, "page_count": len(sheet.pages), "uploaded_by": sheet.uploaded_by,
         "has_typed_text": bool(sheet.typed_text), "usage": sheet.usage, **sheet_totals(sheet, exam),
-        "valuer": {"id": sheet.uploaded_by, "name": sheet.uploader.name},
+        "valuer": {"id": sheet.uploaded_by, "name": sheet.uploader.name, "staff_id": sheet.uploader.staff_id},
         "rechecked_by": sheet.rechecker.name if sheet.rechecker else None, "rechecked_at": sheet.rechecked_at,
         "recheck_note": sheet.recheck_note, "recheck_changes": sum(1 for a in sheet.answers if a.original_marks is not None),
     }
@@ -91,7 +91,7 @@ def sheet_out(sheet: AnswerSheet, exam: Exam, detail: bool = False) -> dict:
 def exam_out(exam: Exam, detail: bool = False, caps: dict | None = None) -> dict:
     sheets = exam.sheets
     d = {
-        "id": exam.id, "title": exam.title, "subject_id": exam.subject_id, "subject": exam.subject.name,
+        "id": exam.id, "title": exam.title, "paper_number": exam.paper_number, "subject_id": exam.subject_id, "subject": exam.subject.name,
         "subject_code": exam.subject.code, "program": exam.subject.program.name,
         "department": exam.subject.program.department.name, "semester": exam.subject.semester,
         "status": exam.status, "rubric_source": exam.rubric_source, "rubric_version": exam.rubric_version,

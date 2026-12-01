@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api, download } from "../api";
-import { useAuth } from "../auth";
 import { Badge, EXAM_STATUS, Empty, ErrorNote, Notice, PageHeader, SheetBadge, Spinner, fmt, fmtCost, fmtTokens, useToast } from "../components/ui";
 import type { Exam, Question, ResultsData, SheetSummary } from "../types";
 
@@ -10,11 +9,9 @@ type Tab = "papers" | "rubric" | "sheets" | "results";
 // ---------------------------------------------------------------------------------------------
 export default function ExamDetail() {
   const { examId } = useParams();
-  const { user } = useAuth();
   const [exam, setExam] = useState<Exam | null>(null);
   const [tab, setTab] = useState<Tab>("papers");
   const [error, setError] = useState("");
-  const readOnly = user?.role === "chief";
 
   const load = useCallback(() => api.get<Exam>(`/exams/${examId}`).then(setExam).catch((e: ApiError) => setError(e.message)), [examId]);
   useEffect(() => { load(); }, [load]);
@@ -25,7 +22,8 @@ export default function ExamDetail() {
     if (!exam || picked) return;
     setPicked(true);
     if (exam.status === "rubric_approved") setTab("sheets");
-    else if (exam.questions.length > 0) setTab("rubric");
+    else if (exam.questions.length > 0 && exam.can_prepare) setTab("rubric");
+    else if (exam.questions.length > 0) setTab("papers");
   }, [exam, picked]);
 
   if (error) return <ErrorNote error={error} />;
@@ -41,11 +39,14 @@ export default function ExamDetail() {
 
   return (
     <>
-      <PageHeader eyebrow={`${exam.subject} · ${exam.program} · ${exam.department}`} title={exam.title}>
+      <PageHeader eyebrow={`${exam.paper_number} · ${exam.subject} · ${exam.program}`} title={exam.title}>
+        {exam.my_role && <Badge tone="gold">You are {exam.my_role === "chief" ? "the chief" : "an additional"}</Badge>}
         {EXAM_STATUS(exam.status)}
         <Badge>{exam.total_marks} marks</Badge>
       </PageHeader>
-      {readOnly && <div className="mb-4"><Notice>You have view-only access. You can read everything here but not change it.</Notice></div>}
+      {exam.view_only && <div className="mb-4"><Notice>You have view-only access. You can read everything here but not change it.</Notice></div>}
+      {exam.can_valuate && <div className="mb-4"><Notice>The chief prepares the question paper and rubric. You can read them here, and valuate your own answer sheets in step 3.</Notice></div>}
+      {exam.can_prepare && exam.status !== "rubric_approved" && <div className="mb-4"><Notice>You are the chief of this paper: upload the question paper and syllabus, then generate and approve the rubric. Your additionals read it as soon as you approve.</Notice></div>}
 
       <nav aria-label="Exam steps" className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {steps.map((s) => (
@@ -58,9 +59,9 @@ export default function ExamDetail() {
         ))}
       </nav>
 
-      {tab === "papers" && <PapersTab exam={exam} readOnly={readOnly} onChange={setExam} />}
-      {tab === "rubric" && <RubricTab exam={exam} readOnly={readOnly} onChange={setExam} />}
-      {tab === "sheets" && <SheetsTab exam={exam} readOnly={readOnly} onReload={load} />}
+      {tab === "papers" && <PapersTab exam={exam} readOnly={!exam.can_prepare} onChange={setExam} />}
+      {tab === "rubric" && <RubricTab exam={exam} readOnly={!exam.can_prepare} onChange={setExam} />}
+      {tab === "sheets" && <SheetsTab exam={exam} readOnly={!exam.can_valuate} onReload={load} />}
       {tab === "results" && <ResultsTab exam={exam} />}
     </>
   );
@@ -114,6 +115,7 @@ function PapersTab({ exam, readOnly, onChange }: { exam: Exam; readOnly: boolean
           <Badge tone={exam.has_question_paper ? "ok" : "warn"}>{exam.has_question_paper ? "Question paper uploaded" : "No question paper"}</Badge>
           <Badge tone={exam.has_syllabus ? "ok" : "warn"}>{exam.has_syllabus ? "Syllabus uploaded" : "No syllabus"}</Badge>
         </div>
+        {readOnly && !exam.has_question_paper && <div className="mt-3"><Notice tone="warn">The chief has not uploaded the question paper yet.</Notice></div>}
         {!readOnly && (
           <form onSubmit={(e) => uploadPapers(e, false)} className="mt-4 space-y-3">
             <div className="grid gap-4 lg:grid-cols-2">
@@ -141,7 +143,7 @@ function PapersTab({ exam, readOnly, onChange }: { exam: Exam; readOnly: boolean
             <button className="btn-ghost btn-sm" disabled={busy} onClick={(e) => { if (confirm("Read the questions from the paper again? Your edits to the question list will be replaced.")) uploadPapers(e as unknown as FormEvent, true); }}>Re-read from paper</button>
           )}
         </div>
-        {rows.length === 0 && <div className="mt-4"><Notice tone="warn">No questions yet. {exam.has_question_paper ? "The paper could not be read automatically; add the questions by hand below." : "Upload a question paper above or add them by hand."}</Notice></div>}
+        {rows.length === 0 && !readOnly && <div className="mt-4"><Notice tone="warn">No questions yet. {exam.has_question_paper ? "The paper could not be read automatically; add the questions by hand below." : "Upload a question paper above or add them by hand."}</Notice></div>}
         <div className="mt-4 space-y-2">
           {rows.map((r, i) => (
             <div key={i} className="grid grid-cols-[4.5rem_1fr_5.5rem_auto] items-start gap-2">
@@ -203,7 +205,7 @@ function RubricTab({ exam, readOnly, onChange }: { exam: Exam; readOnly: boolean
   };
   const patch = (q: string, i: number, p: Partial<EditCrit>) => { setEdit({ ...edit, [q]: edit[q].map((c, j) => (j === i ? { ...c, ...p } : c)) }); setDirty(true); };
 
-  if (exam.questions.length === 0) return <Empty title="Add the questions first">The rubric is built from the question paper and syllabus. Go to step 1.</Empty>;
+  if (exam.questions.length === 0) return <Empty title={readOnly ? "Waiting for the chief" : "Add the questions first"}>{readOnly ? "The rubric appears here once the chief has uploaded the question paper and built it." : "The rubric is built from the question paper and syllabus. Go to step 1."}</Empty>;
 
   return (
     <div className="space-y-5">
@@ -211,6 +213,8 @@ function RubricTab({ exam, readOnly, onChange }: { exam: Exam; readOnly: boolean
         <Notice tone="ok"><strong>Rubric approved</strong> (version {exam.rubric_version}). Answer sheets are marked against exactly this rubric. Editing it will require approving again.</Notice>
       ) : hasRubric ? (
         <Notice tone="warn"><strong>Not approved yet.</strong> Check each criterion and its marks. No answer sheet can be uploaded or marked until a teacher approves the rubric.</Notice>
+      ) : readOnly ? (
+        <Notice tone="warn">The chief has not prepared the rubric yet.</Notice>
       ) : (
         <Notice>Generate a rubric from the question paper and syllabus, or upload your own. You approve it before any answer is marked.</Notice>
       )}
@@ -313,7 +317,7 @@ function SheetsTab({ exam, readOnly, onReload }: { exam: Exam; readOnly: boolean
     } catch (err) { setError(err instanceof ApiError ? err.message : "Upload failed"); } finally { setBusy(false); }
   }
 
-  if (!approved) return <Empty title="Approve the rubric first">Answer sheets can be uploaded once a teacher has approved the rubric (step 2). This keeps every student marked against the same approved criteria.</Empty>;
+  if (!approved) return <Empty title={readOnly ? "Waiting for the rubric" : "Approve the rubric first"}>{readOnly ? "Answer sheets can be uploaded once the chief has approved the rubric." : "Answer sheets can be uploaded once the rubric is approved (step 2). This keeps every student marked against the same approved criteria."}</Empty>;
 
   return (
     <div className="space-y-6">
@@ -347,17 +351,18 @@ function SheetsTab({ exam, readOnly, onReload }: { exam: Exam; readOnly: boolean
       )}
 
       <section>
-        <h2 className="mb-3 text-2xl font-semibold">Answer sheets {sheets && <span className="font-sans text-base font-normal text-ink-600">({sheets.length})</span>}</h2>
-        {!sheets ? <Spinner /> : sheets.length === 0 ? <Empty title="No answer sheets yet">Upload the first one above.</Empty> : (
+        <h2 className="mb-3 text-2xl font-semibold">{readOnly ? "Answer sheets" : "Your answer sheets"} {sheets && <span className="font-sans text-base font-normal text-ink-600">({sheets.length})</span>}</h2>
+        {!sheets ? <Spinner /> : sheets.length === 0 ? <Empty title="No answer sheets yet">{readOnly ? "Sheets appear here as the additionals upload and valuate them." : "Upload the first one above."}</Empty> : (
           <div className="card overflow-x-auto">
             <table className="w-full min-w-[680px]">
-              <thead className="border-b border-cream-300"><tr><th className="th">Roll no</th><th className="th">Student</th><th className="th">Status</th><th className="th">Verified</th><th className="th">Flagged</th><th className="th">Marks</th></tr></thead>
+              <thead className="border-b border-cream-300"><tr><th className="th">Roll no</th><th className="th">Student</th>{readOnly && <th className="th">Examiner</th>}<th className="th">Status</th><th className="th">Verified</th><th className="th">Flagged</th><th className="th">Marks</th></tr></thead>
               <tbody className="divide-y divide-cream-200">
                 {sheets.map((s) => (
                   <tr key={s.id} className="hover:bg-cream-100">
                     <td className="td"><Link className="font-semibold underline decoration-gold/60 underline-offset-2" to={`/sheets/${s.id}`}>{s.roll_no}</Link></td>
                     <td className="td">{s.student_name || "–"}</td>
-                    <td className="td"><SheetBadge state={s.state} />{s.state === "error" && <p className="mt-1 max-w-xs text-xs text-bad">{s.error}</p>}</td>
+                    {readOnly && <td className="td">{s.valuer.name} <span className="text-xs text-ink-600">· {s.valuer.staff_id}</span></td>}
+                    <td className="td"><SheetBadge state={s.state} />{s.rechecked_at && <> <Badge tone="ok">Rechecked</Badge></>}{s.state === "error" && <p className="mt-1 max-w-xs text-xs text-bad">{s.error}</p>}</td>
                     <td className="td">{s.verified}/{s.questions}</td>
                     <td className="td">{s.flagged > 0 ? <Badge tone="warn">{s.flagged}</Badge> : "0"}</td>
                     <td className="td">{s.state === "finalized" ? <strong>{fmt(s.final_total)}</strong> : <span className="text-ink-600">{fmt(s.suggested_total)} <span className="text-xs">suggested</span></span>} / {fmt(s.max_total)}</td>

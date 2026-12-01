@@ -83,6 +83,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    # Unique staff ID (e.g. TCH-0007). Shown wherever a person is named, and usable to sign in.
+    staff_id: Mapped[str | None] = mapped_column(String(20), unique=True, index=True, nullable=True)
     password_hash: Mapped[str] = mapped_column(String(200))
     role: Mapped[str] = mapped_column(String(20))
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True)
@@ -96,7 +98,8 @@ class Exam(Base):
     __tablename__ = "exams"
     id: Mapped[int] = mapped_column(primary_key=True)
     subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"))
-    title: Mapped[str] = mapped_column(String(160))
+    title: Mapped[str] = mapped_column(String(160))  # the question paper's name; unique (checked case-insensitively)
+    paper_number: Mapped[str | None] = mapped_column(String(40), unique=True, nullable=True)  # unique, e.g. QP-0003
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     qp_text: Mapped[str] = mapped_column(Text, default="")

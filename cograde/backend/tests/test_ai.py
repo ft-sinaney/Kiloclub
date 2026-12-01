@@ -13,7 +13,7 @@ from app.ai.grading import decide_flags, finalize_grade
 from app.ai.textutil import split_answers_by_question, split_marks, strip_markers
 from app.ai.types import ProviderError, QuestionSpec, RawCriterionGrade, RawGrade, TranscribedAnswer
 from app.rubric import normalize_criteria, parse_rubric_csv, parse_rubric_json, rubric_problems
-from tests.conftest import make_exam
+from tests.conftest import approved_exam
 
 CRITERIA = [
     {"id": "c1", "label": "Definition", "description": "d", "marks": 1.0, "concepts": [], "keywords": []},
@@ -141,9 +141,7 @@ class FakeReader:
 
 def test_handwritten_sheet_low_confidence_answers_get_no_ai_marks(client, auth, os_subject_id):
     h = auth("anupama")
-    exam = make_exam(client, h, os_subject_id, "Handwriting flow")
-    client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=h)
-    client.post(f"/api/exams/{exam['id']}/rubric/approve", headers=h)
+    exam = approved_exam(client, auth, os_subject_id, "Handwriting flow")
     reader = FakeReader({
         "1": TranscribedAnswer("1", True, "An operating system is system software that manages hardware resources.", 0.95),
         "2": TranscribedAnswer("2", True, "A process is a program in execution with several states.", 0.55),   # low confidence
@@ -163,13 +161,12 @@ def test_handwritten_sheet_low_confidence_answers_get_no_ai_marks(client, auth, 
     # the page image is served to authorised users only
     assert client.get(f"/api/sheets/{sheet['id']}/pages/1", headers=h).status_code == 200
     assert client.get(f"/api/sheets/{sheet['id']}/pages/1", headers=auth("divya")).status_code == 403
+    assert client.get(f"/api/sheets/{sheet['id']}/pages/1", headers=auth("joseph")).status_code == 403  # another additional's sheet
 
 
 def test_offline_engine_never_pretends_to_read_handwriting(client, auth, os_subject_id):
     h = auth("anupama")
-    exam = make_exam(client, h, os_subject_id, "Offline scan")
-    client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=h)
-    client.post(f"/api/exams/{exam['id']}/rubric/approve", headers=h)
+    exam = approved_exam(client, auth, os_subject_id, "Offline scan")
     r = client.post(f"/api/exams/{exam['id']}/sheets", data={"roll_no": "O1"}, files=[("files", ("p1.png", _page(), "image/png"))], headers=h)
     sheet = client.get(f"/api/sheets/{r.json()['id']}", headers=h).json()
     assert all(a["status"] == "flagged" and a["ai_marks"] is None for a in sheet["answers"])

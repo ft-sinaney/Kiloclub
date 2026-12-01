@@ -6,12 +6,14 @@ import { ErrorNote } from "../components/ui";
 
 const DEMO = import.meta.env.DEV || import.meta.env.VITE_DEMO_LOGINS === "1";
 const ACCOUNTS = [
-  ["Principal (view-only)", "principal@cograde.test"],
-  ["HOD · Computer Science", "hod.cs@cograde.test"],
-  ["HOD · Commerce", "hod.commerce@cograde.test"],
-  ["Teacher · Anupama (OS)", "anupama@cograde.test"],
-  ["Teacher · Joseph (OS)", "joseph@cograde.test"],
-  ["Teacher · Divya (DS)", "divya@cograde.test"],
+  ["Administrator", "admin"],
+  ["Chairperson", "chairman"],
+  ["Chief · Operating Systems", "rajan"],
+  ["Chief · Data Structures", "gopal"],
+  ["Additional · Anupama (OS)", "anupama"],
+  ["Additional · Joseph (OS)", "joseph"],
+  ["Additional · Divya (DS)", "divya"],
+  ["Teacher in pool (no role yet)", "suresh"],
 ];
 
 export default function Login() {
@@ -50,8 +52,8 @@ export default function Login() {
           <h2 className="text-3xl font-semibold">Sign in</h2>
           <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
             <div>
-              <label htmlFor="email" className="label">Email</label>
-              <input id="email" type="email" autoComplete="username" className="field" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <label htmlFor="email" className="label">Email or staff ID</label>
+              <input id="email" type="text" autoComplete="username" className="field" value={email} onChange={(e) => setEmail(e.target.value)} required />
             </div>
             <div>
               <label htmlFor="password" className="label">Password</label>
@@ -65,7 +67,7 @@ export default function Login() {
               <p className="eyebrow mb-2">Demo accounts · password cograde123</p>
               <div className="flex flex-wrap gap-2">
                 {ACCOUNTS.map(([label, mail]) => (
-                  <button key={mail} type="button" className="btn-ghost btn-sm" onClick={() => { setEmail(mail); setPassword("cograde123"); }}>{label}</button>
+                  <button key={mail} type="button" className="btn-ghost btn-sm" onClick={() => { setEmail(mail + "@cograde.test"); setPassword("cograde123"); }}>{label}</button>
                 ))}
               </div>
             </div>

@@ -5,17 +5,18 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import config
-from ..access import exam_caps, get_exam_for, require_prepare, visible_subject_ids
+from ..access import exam_caps, get_exam_for, require_prepare, require_role, visible_subject_ids
 from ..ai import get_provider
 from ..ai.documents import load_upload
 from ..ai.types import ProviderError, QuestionSpec
 from ..db import get_db
+from ..ids import clean_code, next_paper_number
 from ..files import exam_dir, read_file, write_file
-from ..models import AuditLog, Exam, Question, Subject, User
+from ..models import ROLE_CHAIRMAN, AuditLog, Exam, Question, Subject, User
 from ..rubric import CSV_TEMPLATE, normalize_criteria, parse_rubric_csv, parse_rubric_json, rubric_problems
 from ..security import current_user
 from ..serializers import exam_out
@@ -115,32 +116,69 @@ def list_exams(subject_id: int | None = None, user: User = Depends(current_user)
     return [exam_view(db, user, e, detail=False) for e in db.scalars(q).all()]
 
 
+class ExamIn(BaseModel):
+    subject_id: int
+    title: str = Field(min_length=2, max_length=160)
+    paper_number: str | None = None
+
+
+def _check_unique_exam(db: Session, title: str, number: str, exclude_id: int | None = None) -> None:
+    q = select(Exam.id).where(func.lower(Exam.title) == title.lower())
+    if exclude_id:
+        q = q.where(Exam.id != exclude_id)
+    if db.scalar(q):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"A question paper named '{title}' already exists. Names must be unique.")
+    q = select(Exam.id).where(func.lower(Exam.paper_number) == number.lower())
+    if exclude_id:
+        q = q.where(Exam.id != exclude_id)
+    if db.scalar(q):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Paper number {number} is already used. Numbers must be unique.")
+
+
 @router.post("/exams", status_code=201)
-async def create_exam(
-    subject_id: int = Form(...), title: str = Form(...), qp_text: str = Form(""), syllabus_text: str = Form(""),
-    qp_files: list[UploadFile] | None = File(None), syllabus_files: list[UploadFile] | None = File(None),
-    user: User = Depends(current_user), db: Session = Depends(get_db),
-):
-    subject = db.get(Subject, subject_id)
+def create_exam(body: ExamIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The chairperson creates the exam: a unique name and paper number for a paper (subject).
+    The chief of that paper then uploads the question paper and syllabus and builds the rubric."""
+    require_role(user, ROLE_CHAIRMAN)
+    subject = db.get(Subject, body.subject_id)
     if subject is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
-    require_prepare(db, user, subject)
-    if not title.strip():
-        raise HTTPException(422, "Give the exam a title")
-    qp_up, syl_up = await _read_uploads(qp_files), await _read_uploads(syllabus_files)
+    title = body.title.strip()
     try:
-        qp_t, qp_pages, _ = _load(qp_up)
-        syl_t, syl_pages, _ = _load(syl_up)
-    except ProviderError as exc:
+        number = clean_code(body.paper_number, "Paper number") if body.paper_number else next_paper_number(db)
+    except ValueError as exc:
         raise HTTPException(422, str(exc))
-    exam = Exam(subject_id=subject.id, title=title.strip(), created_by=user.id)
+    _check_unique_exam(db, title, number)
+    exam = Exam(subject_id=subject.id, title=title, paper_number=number, created_by=user.id)
     db.add(exam)
     db.flush()
-    _apply_documents(exam, ((qp_text + "\n" + qp_t).strip(), qp_pages), ((syllabus_text + "\n" + syl_t).strip(), syl_pages))
-    warning = _analyse(exam) if (exam.qp_text.strip() or exam.qp_pages) else None
-    audit(db, user, "exam.create", f"exam:{exam.id}", title=exam.title)
+    audit(db, user, "exam.create", f"exam:{exam.id}", title=title, paper_number=number)
     db.commit()
-    return {**exam_view(db, user, exam), "warning": warning}
+    return exam_view(db, user, exam)
+
+
+class ExamPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=160)
+    paper_number: str | None = None
+
+
+@router.patch("/exams/{exam_id}")
+def rename_exam(exam_id: int, body: ExamPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Chairperson corrects the name or number, until the first answer sheet exists."""
+    require_role(user, ROLE_CHAIRMAN)
+    exam = get_exam_for(db, user, exam_id)
+    if exam.sheets:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Answer sheets already exist, so the paper's name and number are fixed.")
+    title = body.title.strip() if body.title else exam.title
+    try:
+        number = clean_code(body.paper_number, "Paper number") if body.paper_number else exam.paper_number
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    _check_unique_exam(db, title, number, exclude_id=exam.id)
+    exam.title, exam.paper_number = title, number
+    audit(db, user, "exam.rename", f"exam:{exam.id}", title=title, paper_number=number)
+    db.commit()
+    return exam_view(db, user, exam)
 
 
 @router.get("/exams/{exam_id}")

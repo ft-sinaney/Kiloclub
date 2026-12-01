@@ -10,7 +10,7 @@ from app.ai import usage
 from app.ai.claude_provider import ClaudeProvider
 from app.ai.openai_compat import OpenAICompatProvider
 from app.ai.types import ProviderError, QuestionSpec
-from tests.conftest import make_exam, read_sample
+from tests.conftest import approved_exam, read_sample
 from tests.test_ai import CRITERIA, FakeClient, Q, _page
 
 GOOD = {"criteria": [{"id": "c1", "awarded": 1, "status": "full", "evidence": "operating system", "reasoning": "r", "confidence": 0.9},
@@ -194,9 +194,7 @@ def _grader_handler(req):
 
 def test_cost_is_recorded_per_sheet_and_summed_in_results(client, auth, os_subject_id, monkeypatch):
     h = auth("anupama")
-    exam = make_exam(client, h, os_subject_id, "Cost tracking")
-    client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=h)
-    client.post(f"/api/exams/{exam['id']}/rubric/approve", headers=h)
+    exam = approved_exam(client, auth, os_subject_id, "Cost tracking")
     monkeypatch.setenv("COGRADE_PRICE_IN_PER_M", "1.0")
     monkeypatch.setenv("COGRADE_PRICE_OUT_PER_M", "2.0")
     ai.set_provider(provider(_grader_handler))
@@ -210,16 +208,14 @@ def test_cost_is_recorded_per_sheet_and_summed_in_results(client, auth, os_subje
     client.post(f"/api/answers/{a['id']}/regrade", headers=h)
     u2 = client.get(f"/api/sheets/{sheet['id']}", headers=h).json()["usage"]
     assert u2["calls"] == 5 and u2["cost_usd"] > u["cost_usd"]
-    stats = client.get(f"/api/exams/{exam['id']}/results", headers=auth("principal")).json()["stats"]
+    stats = client.get(f"/api/exams/{exam['id']}/results", headers=auth("chairman")).json()["stats"]
     assert stats["tokens"] == 10000 + 1500 + 0 and stats["cost_usd"] == pytest.approx(u2["cost_usd"])
 
 
 def test_unflagged_unreadable_answers_cost_nothing(client, auth, os_subject_id):
     """Flagged answers are never sent to the AI, so a sheet that is mostly unreadable costs almost nothing."""
     h = auth("anupama")
-    exam = make_exam(client, h, os_subject_id, "No-spend on flagged")
-    client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=h)
-    client.post(f"/api/exams/{exam['id']}/rubric/approve", headers=h)
+    exam = approved_exam(client, auth, os_subject_id, "No-spend on flagged")
     calls = []
 
     def handler(req):

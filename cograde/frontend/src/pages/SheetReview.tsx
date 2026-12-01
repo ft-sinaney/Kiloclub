@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api } from "../api";
-import { useAuth } from "../auth";
 import { AnswerBadge, Badge, ErrorNote, Notice, SheetBadge, Spinner, fmt, fmtCost, fmtTokens, useBlobUrl, useToast } from "../components/ui";
 import type { Answer, SheetDetail } from "../types";
 
@@ -47,7 +46,41 @@ function PageViewer({ sheet }: { sheet: SheetDetail }) {
   );
 }
 
-function AnswerCard({ a, readOnly, rubricVersion, onChanged }: { a: Answer; readOnly: boolean; rubricVersion: number; onChanged: () => void }) {
+/** The chief's recheck: change an examiner's verified marks. A note is required and the original marks are kept. */
+function RecheckForm({ a, locked, onChanged }: { a: Answer; locked: boolean; onChanged: () => void }) {
+  const toast = useToast();
+  const [marks, setMarks] = useState(String(a.final_marks ?? ""));
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { setMarks(String(a.final_marks ?? "")); setNote(""); }, [a]);
+  if (a.status !== "verified") return <p className="mt-3 text-sm text-ink-600">Waiting for the examiner to verify this question before it can be rechecked.</p>;
+  if (locked) return null;
+  const n = Number(marks);
+  const ok = marks.trim() !== "" && !Number.isNaN(n) && n >= 0 && n <= a.max_marks && n !== a.final_marks && note.trim().length >= 3;
+  async function save() {
+    setBusy(true); setError("");
+    try { await api.post(`/answers/${a.id}/recheck`, { marks: n, note }); toast(`Q${a.question_number} marks changed`); onChanged(); }
+    catch (err) { setError(err instanceof ApiError ? err.message : "Could not save"); } finally { setBusy(false); }
+  }
+  return (
+    <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-cream-200 pt-3">
+      <div>
+        <label className="label" htmlFor={`rm${a.id}`}>Change marks (max {fmt(a.max_marks)})</label>
+        <input id={`rm${a.id}`} inputMode="decimal" className="field w-28" value={marks} onChange={(e) => setMarks(e.target.value)} />
+      </div>
+      <div className="min-w-[12rem] flex-1">
+        <label className="label" htmlFor={`rn${a.id}`}>Reason (required to change marks)</label>
+        <input id={`rn${a.id}`} className="field" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why the marks change" />
+      </div>
+      <button className="btn-primary btn-sm" disabled={busy || !ok} onClick={save}>Save recheck</button>
+      {error && <div className="w-full"><ErrorNote error={error} /></div>}
+    </div>
+  );
+}
+
+function AnswerCard({ a, mode, locked, rubricVersion, onChanged }: { a: Answer; mode: "edit" | "recheck" | "view"; locked: boolean; rubricVersion: number; onChanged: () => void }) {
+  const readOnly = mode !== "edit";
   const toast = useToast();
   const [text, setText] = useState(a.transcript);
   const [marks, setMarks] = useState(String(a.final_marks ?? a.ai_marks ?? ""));
@@ -116,6 +149,14 @@ function AnswerCard({ a, readOnly, rubricVersion, onChanged }: { a: Answer; read
         </div>
       )}
 
+      {a.original_marks !== null && (
+        <p className="mt-3 rounded-md border border-gold/40 bg-gold/10 px-3 py-2 text-sm">
+          Rechecked by <strong>{a.rechecked_by}</strong>: the examiner gave <strong>{fmt(a.original_marks)}</strong>, now <strong>{fmt(a.final_marks)}</strong>.
+          {a.recheck_note && <> “{a.recheck_note}”</>}
+        </p>
+      )}
+      {mode === "recheck" && <RecheckForm a={a} locked={locked} onChanged={onChanged} />}
+
       {!readOnly && (
         <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-cream-200 pt-3">
           {verified ? (
@@ -148,11 +189,9 @@ function AnswerCard({ a, readOnly, rubricVersion, onChanged }: { a: Answer; read
 
 export default function SheetReview() {
   const { sheetId } = useParams();
-  const { user } = useAuth();
   const toast = useToast();
   const [sheet, setSheet] = useState<SheetDetail | null>(null);
   const [error, setError] = useState("");
-  const readOnly = user?.role === "chief";
 
   const load = useCallback(() => api.get<SheetDetail>(`/sheets/${sheetId}`).then(setSheet).catch((e: ApiError) => setError(e.message)), [sheetId]);
   useEffect(() => { load(); }, [load]);
@@ -171,6 +210,16 @@ export default function SheetReview() {
     const r = await api.post<{ accepted: number }>(`/sheets/${sheet!.id}/accept-ai`);
     toast(`${r.accepted} question(s) verified`); load();
   }
+  async function confirmRecheck() {
+    const note = prompt("Optional note for this sheet (for example, what you checked):") ?? "";
+    try { await api.post(`/sheets/${sheet!.id}/recheck`, { note }); toast("Sheet confirmed as rechecked. The examiner can no longer change it."); load(); }
+    catch (err) { toast(err instanceof ApiError ? err.message : "Could not confirm", "bad"); }
+  }
+  async function reopenRecheck() {
+    if (!confirm("Reopen this sheet? The examiner will be able to change it again.")) return;
+    try { await api.del(`/sheets/${sheet!.id}/recheck`); toast("Sheet reopened"); load(); }
+    catch (err) { toast(err instanceof ApiError ? err.message : "Could not reopen", "bad"); }
+  }
   async function reEvaluate() {
     try { await api.post(`/sheets/${sheet!.id}/evaluate`); toast("Evaluating again. Verified questions are kept."); load(); }
     catch (err) { toast(err instanceof ApiError ? err.message : "Could not start", "bad"); }
@@ -181,33 +230,44 @@ export default function SheetReview() {
       <p className="mb-1 text-sm"><Link to={`/exams/${sheet.exam_id}`} className="text-gold-700 underline">← {sheet.exam.title}</Link></p>
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="eyebrow">{sheet.exam.subject} · {sheet.exam.program}</p>
+          <p className="eyebrow">{sheet.exam.paper_number} · {sheet.exam.subject} · {sheet.exam.program}</p>
           <h1 className="text-3xl font-semibold sm:text-4xl">{sheet.roll_no}{sheet.student_name && <span className="text-ink-600"> · {sheet.student_name}</span>}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             <SheetBadge state={sheet.state} />
+            {sheet.rechecked_at && <Badge tone="ok">Rechecked by {sheet.rechecked_by}</Badge>}
             <span>{sheet.state === "finalized" ? <strong>{fmt(sheet.final_total)}</strong> : <>{fmt(sheet.suggested_total)} <span className="text-ink-600">suggested</span></>} / {fmt(sheet.max_total)}</span>
             <span className="text-ink-600">· {sheet.verified}/{sheet.questions} verified{sheet.flagged > 0 && ` · ${sheet.flagged} need you`}</span>
+            <span className="text-xs text-ink-600">· Examiner {sheet.valuer.name} ({sheet.valuer.staff_id})</span>
             {sheet.engine && <span className="text-xs text-ink-600">· {sheet.engine}</span>}
             {sheet.usage && <span className="text-xs text-ink-600" title={`${sheet.usage.calls} AI requests`}>· AI used {fmtTokens(sheet.usage.input_tokens + sheet.usage.output_tokens)} tokens {fmtCost(sheet.usage.cost_usd)}</span>}
           </div>
         </div>
-        {!readOnly && (
+        {sheet.can_edit && (
           <div className="flex flex-wrap gap-2">
             <button className="btn-gold" disabled={clean === 0 || busy} onClick={acceptClean}>Accept {clean} clean AI mark{clean === 1 ? "" : "s"}</button>
             <button className="btn-ghost" disabled={busy} onClick={reEvaluate}>Re-evaluate</button>
+          </div>
+        )}
+        {sheet.can_recheck && (
+          <div className="flex flex-wrap gap-2">
+            {sheet.rechecked_at
+              ? <button className="btn-ghost" onClick={reopenRecheck}>Reopen sheet</button>
+              : <button className="btn-gold" disabled={sheet.state !== "finalized"} title={sheet.state !== "finalized" ? "The examiner has not verified every question yet" : undefined} onClick={confirmRecheck}>Confirm sheet as rechecked</button>}
           </div>
         )}
       </div>
 
       {busy && <Spinner label="Evaluating this sheet" />}
       {sheet.status === "error" && <div className="mb-4"><ErrorNote error={`Evaluation failed: ${sheet.error}`} /></div>}
-      {readOnly && <div className="mb-4"><Notice>View-only access.</Notice></div>}
+      {!sheet.can_edit && !sheet.can_recheck && <div className="mb-4"><Notice>View-only access.</Notice></div>}
+      {sheet.rechecked_at && sheet.valuer && <div className="mb-4"><Notice tone="ok">Rechecked by {sheet.rechecked_by}, so this sheet is locked.{sheet.recheck_note && <> “{sheet.recheck_note}”</>}</Notice></div>}
+      {sheet.can_recheck && !sheet.rechecked_at && <div className="mb-4"><Notice>You are rechecking this examiner's work. Change any verified marks below (a reason is required, and their original marks are kept), then confirm the sheet.</Notice></div>}
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="lg:sticky lg:top-4 lg:self-start"><PageViewer sheet={sheet} /></div>
         <div className="space-y-4">
           {sheet.answers.length === 0 && !busy && <Notice>No answers recorded yet.</Notice>}
-          {sheet.answers.map((a) => <AnswerCard key={a.id} a={a} readOnly={readOnly} rubricVersion={sheet.exam.rubric_version} onChanged={load} />)}
+          {sheet.answers.map((a) => <AnswerCard key={a.id} a={a} mode={sheet.can_edit ? "edit" : sheet.can_recheck ? "recheck" : "view"} locked={!!sheet.rechecked_at} rubricVersion={sheet.exam.rubric_version} onChanged={load} />)}
         </div>
       </div>
     </>

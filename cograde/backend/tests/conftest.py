@@ -63,10 +63,39 @@ def read_sample(name: str) -> str:
     return (SAMPLES / name).read_text()
 
 
-def make_exam(client, headers, subject_id, title="Internal 1", syllabus=True):
-    data = {"subject_id": subject_id, "title": title, "qp_text": read_sample("question_paper.txt")}
+_counter = iter(range(1, 10_000))
+
+
+def make_exam(client, auth, subject_id, title=None, syllabus=True, chief="rajan", paper_number=None):
+    """The real flow: the chairperson creates the exam, then the paper's chief uploads the paper and syllabus."""
+    n = next(_counter)
+    body = {"subject_id": subject_id, "title": title or f"Test paper {n}"}
+    if paper_number:
+        body["paper_number"] = paper_number
+    r = client.post("/api/exams", json=body, headers=auth("chairman"))
+    assert r.status_code == 201, r.text
+    exam_id = r.json()["id"]
+    data = {"qp_text": read_sample("question_paper.txt")}
     if syllabus:
         data["syllabus_text"] = read_sample("syllabus.txt")
-    r = client.post("/api/exams", data=data, headers=headers)
-    assert r.status_code == 201, r.text
+    r = client.post(f"/api/exams/{exam_id}/papers", data=data, headers=auth(chief))
+    assert r.status_code == 200, r.text
     return r.json()
+
+
+def approved_exam(client, auth, subject_id, title=None, chief="rajan"):
+    exam = make_exam(client, auth, subject_id, title, chief=chief)
+    assert client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=auth(chief)).status_code == 200
+    r = client.post(f"/api/exams/{exam['id']}/rubric/approve", headers=auth(chief))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def new_teacher(client, auth, label="t"):
+    """A brand-new teacher in the pool with no assignments. Returns (user id, auth headers)."""
+    n = next(_counter)
+    email = f"{label}{n}@cograde.test"
+    r = client.post("/api/org/teachers", json={"name": f"Fresh Teacher {n}", "email": email, "password": "password123"}, headers=auth("chairman"))
+    assert r.status_code == 201, r.text
+    token = client.post("/api/auth/login", json={"email": email, "password": "password123"}).json()["token"]
+    return r.json()["id"], {"Authorization": f"Bearer {token}"}

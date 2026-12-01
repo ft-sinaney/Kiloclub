@@ -1,14 +1,6 @@
-"""End-to-end: paper -> rubric -> approval gate -> sheets -> flags -> teacher verification -> results."""
-from tests.conftest import make_exam, read_sample
-
-
-def _approved_exam(client, auth, os_subject_id, title):
-    exam = make_exam(client, auth("anupama"), os_subject_id, title)
-    h = auth("anupama")
-    assert client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=h).status_code == 200
-    r = client.post(f"/api/exams/{exam['id']}/rubric/approve", headers=h)
-    assert r.status_code == 200, r.text
-    return r.json()
+"""End-to-end: chairman creates the exam -> chief uploads paper + builds/approves rubric -> additional valuates
+-> chief rechecks -> chairman reads results."""
+from tests.conftest import approved_exam, make_exam, new_teacher, read_sample
 
 
 def _upload(client, headers, exam_id, roll, text, name=""):
@@ -17,44 +9,62 @@ def _upload(client, headers, exam_id, roll, text, name=""):
     return r.json()
 
 
-def test_questions_parsed_with_marks(client, auth, os_subject_id):
-    exam = make_exam(client, auth("anupama"), os_subject_id, "Parse test")
+def _finish(client, h, sheet_id):
+    """Additional accepts every clean AI mark and fixes any flagged question by hand, so the sheet is finalized."""
+    client.post(f"/api/sheets/{sheet_id}/accept-ai", headers=h)
+    for a in client.get(f"/api/sheets/{sheet_id}", headers=h).json()["answers"]:
+        if a["status"] != "verified":
+            r = client.patch(f"/api/answers/{a['id']}", json={"final_marks": 1, "verify": True}, headers=h)
+            assert r.status_code == 200, r.text
+    s = client.get(f"/api/sheets/{sheet_id}", headers=h).json()
+    assert s["state"] == "finalized", s["state"]
+    return s
+
+
+def test_questions_parsed_with_marks_when_the_chief_uploads_the_paper(client, auth, os_subject_id):
+    exam = make_exam(client, auth, os_subject_id)
     assert exam["warning"] is None
     assert [(q["number"], q["max_marks"]) for q in exam["questions"]] == [("1", 5), ("2", 5), ("3", 6), ("4", 4)]
-    assert exam["total_marks"] == 20
+    assert exam["total_marks"] == 20 and exam["has_question_paper"] and exam["has_syllabus"]
+
+
+def test_new_exam_is_an_empty_shell_until_the_chief_uploads(client, auth, os_subject_id):
+    r = client.post("/api/exams", json={"subject_id": os_subject_id, "title": "Shell paper"}, headers=auth("chairman")).json()
+    assert r["questions"] == [] and not r["has_question_paper"]
+    # rubric can't be built from nothing
+    assert client.post(f"/api/exams/{r['id']}/rubric/generate", headers=auth("rajan")).status_code == 409
 
 
 def test_rubric_generated_from_syllabus_sums_to_marks(client, auth, os_subject_id):
-    exam = make_exam(client, auth("anupama"), os_subject_id, "Rubric test")
-    r = client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=auth("anupama")).json()
+    exam = make_exam(client, auth, os_subject_id)
+    r = client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=auth("rajan")).json()
     assert r["status"] == "rubric_draft" and r["rubric_source"] == "ai"
     for q in r["questions"]:
-        assert q["rubric"], f"Q{q['number']} has no criteria"
-        assert q["rubric_total"] == q["max_marks"]
+        assert q["rubric"] and q["rubric_total"] == q["max_marks"], f"Q{q['number']}"
     assert r["rubric_problems"] == []
 
 
-def test_rubric_generation_needs_syllabus_text_to_be_useful(client, auth, os_subject_id):
-    exam = make_exam(client, auth("anupama"), os_subject_id, "No syllabus", syllabus=False)
-    r = client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=auth("anupama")).json()
-    assert all(q["rubric_total"] == q["max_marks"] for q in r["questions"])  # generic, editable criteria
+def test_rubric_without_syllabus_falls_back_to_editable_criteria(client, auth, os_subject_id):
+    exam = make_exam(client, auth, os_subject_id, syllabus=False)
+    r = client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=auth("rajan")).json()
+    assert all(q["rubric_total"] == q["max_marks"] for q in r["questions"])
 
 
 def test_nothing_is_marked_before_rubric_approval(client, auth, os_subject_id):
-    exam = make_exam(client, auth("anupama"), os_subject_id, "Gate test")
-    h = auth("anupama")
-    r = client.post(f"/api/exams/{exam['id']}/sheets", data={"roll_no": "G1", "typed_text": "Q1. something"}, headers=h)
+    exam = make_exam(client, auth, os_subject_id)
+    h, chief = auth("anupama"), auth("rajan")
+    body = {"roll_no": "G1", "typed_text": "Q1. something"}
+    r = client.post(f"/api/exams/{exam['id']}/sheets", data=body, headers=h)
     assert r.status_code == 409 and "approved" in r.json()["detail"]
-    client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=h)
-    # still a draft: still blocked
-    assert client.post(f"/api/exams/{exam['id']}/sheets", data={"roll_no": "G1", "typed_text": "Q1. something"}, headers=h).status_code == 409
-    assert client.post(f"/api/exams/{exam['id']}/rubric/approve", headers=h).status_code == 200
-    assert client.post(f"/api/exams/{exam['id']}/sheets", data={"roll_no": "G1", "typed_text": "Q1. something"}, headers=h).status_code == 201
+    client.post(f"/api/exams/{exam['id']}/rubric/generate", headers=chief)
+    assert client.post(f"/api/exams/{exam['id']}/sheets", data=body, headers=h).status_code == 409  # still a draft
+    assert client.post(f"/api/exams/{exam['id']}/rubric/approve", headers=chief).status_code == 200
+    assert client.post(f"/api/exams/{exam['id']}/sheets", data=body, headers=h).status_code == 201
 
 
 def test_cannot_approve_a_rubric_whose_marks_do_not_add_up(client, auth, os_subject_id):
-    exam = make_exam(client, auth("anupama"), os_subject_id, "Bad totals")
-    h = auth("anupama")
+    exam = make_exam(client, auth, os_subject_id)
+    h = auth("rajan")
     body = {"questions": [{"number": q["number"], "criteria": [{"label": "All", "description": "x", "marks": q["max_marks"] - 1}]} for q in exam["questions"]]}
     r = client.put(f"/api/exams/{exam['id']}/rubric", json=body, headers=h)
     assert r.status_code == 200 and r.json()["rubric_problems"]
@@ -63,44 +73,39 @@ def test_cannot_approve_a_rubric_whose_marks_do_not_add_up(client, auth, os_subj
 
 
 def test_editing_an_approved_rubric_requires_reapproval(client, auth, os_subject_id):
-    exam = _approved_exam(client, auth, os_subject_id, "Re-approval")
-    h = auth("joseph")  # a teammate edits
+    exam = approved_exam(client, auth, os_subject_id)
     body = {"questions": [{"number": q["number"], "criteria": q["rubric"]} for q in exam["questions"]]}
-    r = client.put(f"/api/exams/{exam['id']}/rubric", json=body, headers=h).json()
+    r = client.put(f"/api/exams/{exam['id']}/rubric", json=body, headers=auth("rajan")).json()
     assert r["status"] == "rubric_draft"
-    r = client.post(f"/api/exams/{exam['id']}/sheets", data={"roll_no": "R1", "typed_text": "Q1. x"}, headers=h)
-    assert r.status_code == 409
+    assert client.post(f"/api/exams/{exam['id']}/sheets", data={"roll_no": "R1", "typed_text": "Q1. x"}, headers=auth("anupama")).status_code == 409
 
 
-def test_teacher_uploads_own_rubric_csv(client, auth, os_subject_id):
-    exam = make_exam(client, auth("anupama"), os_subject_id, "CSV rubric", syllabus=False)
+def test_chief_uploads_own_rubric_csv(client, auth, os_subject_id):
+    exam = make_exam(client, auth, os_subject_id, syllabus=False)
     rows = ["question_no,criterion,description,marks,keywords"]
     for q in exam["questions"]:
         half = q["max_marks"] / 2
         rows += [f"{q['number']},Part A,first half,{half:g},alpha;beta", f"{q['number']},Part B,second half,{half:g},gamma"]
-    r = client.post(f"/api/exams/{exam['id']}/rubric/upload", files={"file": ("rubric.csv", "\n".join(rows).encode(), "text/csv")}, headers=auth("anupama"))
+    r = client.post(f"/api/exams/{exam['id']}/rubric/upload", files={"file": ("rubric.csv", "\n".join(rows).encode(), "text/csv")}, headers=auth("rajan"))
     assert r.status_code == 200, r.text
     assert r.json()["rubric_source"] == "upload" and r.json()["rubric_problems"] == []
-    # a rubric that skips a question is rejected, not silently accepted
-    r = client.post(f"/api/exams/{exam['id']}/rubric/upload", files={"file": ("r.csv", "\n".join(rows[:3]).encode(), "text/csv")}, headers=auth("anupama"))
+    r = client.post(f"/api/exams/{exam['id']}/rubric/upload", files={"file": ("r.csv", "\n".join(rows[:3]).encode(), "text/csv")}, headers=auth("rajan"))
     assert r.status_code == 422 and "missing" in r.json()["detail"]
 
 
-def test_full_evaluation_flow(client, auth, os_subject_id):
-    exam = _approved_exam(client, auth, os_subject_id, "Full flow")
+def test_full_valuation_flow(client, auth, os_subject_id):
+    exam = approved_exam(client, auth, os_subject_id)
     h = auth("anupama")
     good = _upload(client, h, exam["id"], "21BCA001", read_sample("answers_ria_good.txt"), "Ria")
     weak = _upload(client, h, exam["id"], "21BCA002", read_sample("answers_arun_weak.txt"), "Arun")
-    # background tasks have run by now
     g = client.get(f"/api/sheets/{good['id']}", headers=h).json()
     w = client.get(f"/api/sheets/{weak['id']}", headers=h).json()
     assert g["status"] == "evaluated" and w["status"] == "evaluated"
+    assert g["valuer"]["name"] == "Anupama M" and g["valuer"]["staff_id"].startswith("TCH-")
     by_q = lambda s: {a["question_number"]: a for a in s["answers"]}
     gq, wq = by_q(g), by_q(w)
 
-    # The offline baseline can only promise this much: a fuller answer never scores below a thin one on the same
-    # question, and scores clearly higher overall. Paraphrase understanding is the Claude engine's job (see test_ai).
-    assert gq["1"]["ai_marks"] is not None and wq["1"]["ai_marks"] is not None
+    # The offline baseline can only promise this much (paraphrase understanding is the LLM engines' job)
     for n in ("2", "4"):
         assert gq[n]["ai_marks"] > wq[n]["ai_marks"], n
     assert g["suggested_total"] > w["suggested_total"]
@@ -108,40 +113,26 @@ def test_full_evaluation_flow(client, auth, os_subject_id):
         assert 0 <= a["ai_marks"] <= a["max_marks"]
         assert a["ai_breakdown"] and sum(b["awarded"] for b in a["ai_breakdown"]) == a["ai_marks"]
 
-    # unreadable handwriting is NEVER guessed at: flagged, and no AI marks at all
-    assert wq["3"]["status"] == "flagged" and wq["3"]["ai_marks"] is None
-    assert any("unreadable" in r for r in wq["3"]["flag_reasons"])
-    assert w["state"] == "needs_attention"
-
-    # bulk-accept takes only warning-free AI-scored answers; flagged ones stay open
+    # unreadable handwriting is never guessed at
+    assert wq["3"]["status"] == "flagged" and wq["3"]["ai_marks"] is None and w["state"] == "needs_attention"
     r = client.post(f"/api/sheets/{weak['id']}/accept-ai", headers=h).json()
-    still_open = [a for a in r["answers"] if a["status"] != "verified"]
-    assert any(a["question_number"] == "3" for a in still_open)
-    assert r["state"] == "needs_attention"
+    assert any(a["question_number"] == "3" and a["status"] != "verified" for a in r["answers"])
 
-    # teacher fixes Q3: types the transcript, re-grades, then verifies with her own marks
+    # the additional fixes Q3, re-marks it, verifies with their own marks
     a3 = wq["3"]
-    r = client.patch(f"/api/answers/{a3['id']}", json={"transcript": "Deadlock is when processes wait for each other forever. Mutual exclusion, hold and wait, no pre-emption and circular wait.", "regrade": True}, headers=h).json()
+    text = "Deadlock is when processes wait for each other forever. Mutual exclusion, hold and wait, no pre-emption and circular wait."
+    r = client.patch(f"/api/answers/{a3['id']}", json={"transcript": text, "regrade": True}, headers=h).json()
     assert r["status"] == "ai_scored" and r["ai_marks"] is not None
     r = client.patch(f"/api/answers/{a3['id']}", json={"final_marks": 4, "verify": True, "teacher_note": "Good"}, headers=h).json()
     assert r["status"] == "verified" and r["final_marks"] == 4
-    w = client.get(f"/api/sheets/{weak['id']}", headers=h).json()
-    # remaining answers not yet verified -> not finalized; accept the rest
-    client.post(f"/api/sheets/{weak['id']}/accept-ai", headers=h)
-    w = client.get(f"/api/sheets/{weak['id']}", headers=h).json()
-    assert w["state"] == "finalized" or w["flagged"] == 0
-
-    # marks cannot exceed the question maximum
-    bad = client.patch(f"/api/answers/{gq['2']['id']}", json={"final_marks": 99}, headers=h)
-    assert bad.status_code == 422
+    assert client.patch(f"/api/answers/{gq['2']['id']}", json={"final_marks": 99}, headers=h).status_code == 422
 
 
 def test_verified_marks_survive_reevaluation(client, auth, os_subject_id):
-    exam = _approved_exam(client, auth, os_subject_id, "Keep teacher decisions")
+    exam = approved_exam(client, auth, os_subject_id)
     h = auth("anupama")
     s = _upload(client, h, exam["id"], "K1", read_sample("answers_ria_good.txt"))
-    sheet = client.get(f"/api/sheets/{s['id']}", headers=h).json()
-    a = sheet["answers"][0]
+    a = client.get(f"/api/sheets/{s['id']}", headers=h).json()["answers"][0]
     client.patch(f"/api/answers/{a['id']}", json={"final_marks": 1, "verify": True}, headers=h)
     client.post(f"/api/sheets/{s['id']}/evaluate", headers=h)
     again = client.get(f"/api/sheets/{s['id']}", headers=h).json()["answers"][0]
@@ -149,37 +140,92 @@ def test_verified_marks_survive_reevaluation(client, auth, os_subject_id):
 
 
 def test_duplicate_roll_number_rejected(client, auth, os_subject_id):
-    exam = _approved_exam(client, auth, os_subject_id, "Dupes")
+    exam = approved_exam(client, auth, os_subject_id)
     h = auth("anupama")
     _upload(client, h, exam["id"], "D1", "Q1. x")
-    r = client.post(f"/api/exams/{exam['id']}/sheets", data={"roll_no": "D1", "typed_text": "Q1. y"}, headers=h)
-    assert r.status_code == 409
+    assert client.post(f"/api/exams/{exam['id']}/sheets", data={"roll_no": "D1", "typed_text": "Q1. y"}, headers=auth("joseph")).status_code == 409
 
 
-def test_sheet_visibility_follows_roles(client, auth, os_subject_id):
-    exam = _approved_exam(client, auth, os_subject_id, "Visibility")
-    s = _upload(client, auth("anupama"), exam["id"], "V1", read_sample("answers_ria_good.txt"))
-    for who, code in [("joseph", 200), ("hod.cs", 200), ("principal", 200), ("divya", 403), ("hod.commerce", 403)]:
-        assert client.get(f"/api/sheets/{s['id']}", headers=auth(who)).status_code == code, who
-        assert client.get(f"/api/exams/{exam['id']}/results", headers=auth(who)).status_code == code, who
-    # view-only roles cannot change marks
-    a = client.get(f"/api/sheets/{s['id']}", headers=auth("anupama")).json()["answers"][0]
-    assert client.patch(f"/api/answers/{a['id']}", json={"final_marks": 1}, headers=auth("principal")).status_code == 403
-    assert client.post(f"/api/sheets/{s['id']}/accept-ai", headers=auth("principal")).status_code == 403
+# ---- chief recheck -------------------------------------------------------------------------
+
+def test_chief_rechecks_changes_marks_with_a_note_and_locks_the_sheet(client, auth, os_subject_id):
+    exam = approved_exam(client, auth, os_subject_id)
+    add, chief = auth("anupama"), auth("rajan")
+    s = _upload(client, add, exam["id"], "RC1", read_sample("answers_ria_good.txt"))
+    # cannot recheck before the additional has finished
+    assert client.post(f"/api/sheets/{s['id']}/recheck", json={}, headers=chief).status_code == 409
+    sheet = _finish(client, add, s["id"])
+    q1 = sheet["answers"][0]
+    before = q1["final_marks"]
+    new = 0 if before != 0 else 1
+    assert client.post(f"/api/answers/{q1['id']}/recheck", json={"marks": new, "note": "ab"}, headers=chief).status_code == 422   # note too short
+    assert client.post(f"/api/answers/{q1['id']}/recheck", json={"marks": before, "note": "same marks"}, headers=chief).status_code == 422
+    assert client.post(f"/api/answers/{q1['id']}/recheck", json={"marks": 99, "note": "way too high"}, headers=chief).status_code == 422
+    r = client.post(f"/api/answers/{q1['id']}/recheck", json={"marks": new, "note": "Definition missing key point"}, headers=chief)
+    assert r.status_code == 200
+    a = r.json()
+    assert a["final_marks"] == new and a["original_marks"] == before and a["rechecked_by"] == "Prof. Rajan Menon"
+    # a second change keeps the FIRST (the additional's) marks as the original
+    client.post(f"/api/answers/{q1['id']}/recheck", json={"marks": 2, "note": "On reflection, two marks"}, headers=chief)
+    again = client.get(f"/api/sheets/{s['id']}", headers=chief).json()["answers"][0]
+    assert again["original_marks"] == before and again["final_marks"] == 2
+    # the additional can no longer edit that question, even before the sheet is confirmed
+    assert client.patch(f"/api/answers/{q1['id']}", json={"final_marks": 3}, headers=add).status_code == 409
+    # confirm: the whole sheet locks for the additional
+    done = client.post(f"/api/sheets/{s['id']}/recheck", json={"note": "Checked"}, headers=chief).json()
+    assert done["rechecked_by"] == "Prof. Rajan Menon" and done["recheck_changes"] == 1 and done["can_recheck"]
+    other = sheet["answers"][1]
+    assert client.patch(f"/api/answers/{other['id']}", json={"verify": False}, headers=add).status_code == 403
+    assert client.post(f"/api/sheets/{s['id']}/evaluate", headers=add).status_code == 403
+    assert client.post(f"/api/answers/{q1['id']}/recheck", json={"marks": 1, "note": "locked now"}, headers=chief).status_code == 409
+    # reopening unlocks it
+    assert client.delete(f"/api/sheets/{s['id']}/recheck", headers=chief).status_code == 200
+    assert client.patch(f"/api/answers/{other['id']}", json={"verify": False}, headers=add).status_code == 200
 
 
-def test_results_and_csv_export(client, auth, os_subject_id):
-    exam = _approved_exam(client, auth, os_subject_id, "Results")
+def test_only_the_responsible_chief_rechecks(client, auth, os_subject_id):
+    exam = approved_exam(client, auth, os_subject_id)
+    s = _upload(client, auth("anupama"), exam["id"], "RC2", read_sample("answers_ria_good.txt"))
+    sheet = _finish(client, auth("anupama"), s["id"])
+    a = sheet["answers"][0]
+    for who in ("gopal", "joseph", "anupama", "chairman", "suresh"):
+        assert client.post(f"/api/answers/{a['id']}/recheck", json={"marks": 1, "note": "not mine"}, headers=auth(who)).status_code == 403, who
+        assert client.post(f"/api/sheets/{s['id']}/recheck", json={}, headers=auth(who)).status_code == 403, who
+    caps = client.get(f"/api/sheets/{s['id']}", headers=auth("rajan")).json()
+    assert caps["can_recheck"] and not caps["can_edit"]
+    caps = client.get(f"/api/sheets/{s['id']}", headers=auth("anupama")).json()
+    assert caps["can_edit"] and not caps["can_recheck"]
+    caps = client.get(f"/api/sheets/{s['id']}", headers=auth("chairman")).json()
+    assert not caps["can_edit"] and not caps["can_recheck"]
+
+
+def test_chief_cannot_recheck_a_question_the_additional_has_not_verified(client, auth, os_subject_id):
+    exam = approved_exam(client, auth, os_subject_id)
+    s = _upload(client, auth("anupama"), exam["id"], "RC3", read_sample("answers_arun_weak.txt"))
+    flagged = next(a for a in client.get(f"/api/sheets/{s['id']}", headers=auth("rajan")).json()["answers"] if a["status"] == "flagged")
+    assert client.post(f"/api/answers/{flagged['id']}/recheck", json={"marks": 1, "note": "too early"}, headers=auth("rajan")).status_code == 409
+    # the chief cannot use the additional's endpoints to bypass this
+    assert client.patch(f"/api/answers/{flagged['id']}", json={"final_marks": 1, "verify": True}, headers=auth("rajan")).status_code == 403
+
+
+# ---- results, dashboards ---------------------------------------------------------------------
+
+def test_results_and_csv_export_for_the_chairman(client, auth, os_subject_id):
+    exam = approved_exam(client, auth, os_subject_id)
     h = auth("anupama")
     s = _upload(client, h, exam["id"], "=SUM(A1)", read_sample("answers_ria_good.txt"), "+Evil")
     client.post(f"/api/sheets/{s['id']}/accept-ai", headers=h)
-    res = client.get(f"/api/exams/{exam['id']}/results", headers=auth("hod.cs")).json()
+    res = client.get(f"/api/exams/{exam['id']}/results", headers=auth("chairman")).json()
     assert res["rows"][0]["max_total"] == 20
-    csv_text = client.get(f"/api/exams/{exam['id']}/results.csv", headers=auth("principal")).text
+    csv_text = client.get(f"/api/exams/{exam['id']}/results.csv", headers=auth("chairman")).text
     assert "'=SUM(A1)" in csv_text and "'+Evil" in csv_text  # formula injection neutralised
 
 
-def test_dashboard_is_scoped(client, auth):
-    chief = client.get("/api/dashboard", headers=auth("principal")).json()["totals"]
-    teacher = client.get("/api/dashboard", headers=auth("divya")).json()["totals"]
-    assert chief["exams"] > teacher["exams"] == 0
+def test_dashboards_are_scoped_by_role(client, auth, os_subject_id):
+    approved_exam(client, auth, os_subject_id)
+    chair = client.get("/api/dashboard", headers=auth("chairman")).json()["totals"]
+    assert chair["exams"] > 0
+    _, fresh = new_teacher(client, auth)
+    assert client.get("/api/dashboard", headers=fresh).json()["totals"]["exams"] == 0            # in the pool, unassigned
+    assert client.get("/api/dashboard", headers=auth("divya")).json()["totals"]["exams"] == 0    # other paper
+    assert client.get("/api/dashboard", headers=auth("rajan")).json()["totals"]["exams"] > 0

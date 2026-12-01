@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { roleLabel, useAuth } from "../auth";
+import { roleTitle, useAuth } from "../auth";
+import type { Role } from "../types";
 import { Badge } from "./ui";
 
 export function Logo({ dark = false }: { dark?: boolean }) {
@@ -14,11 +15,11 @@ export function Logo({ dark = false }: { dark?: boolean }) {
   );
 }
 
-const links = [
-  { to: "/", label: "Dashboard", end: true },
-  { to: "/exams", label: "Exams" },
-  { to: "/organisation", label: "Organisation" },
-];
+const LINKS: Record<Role, { to: string; label: string; end?: boolean }[]> = {
+  admin: [{ to: "/", label: "Chairpersons", end: true }],
+  chairman: [{ to: "/", label: "Dashboard", end: true }, { to: "/exams", label: "Exams" }, { to: "/team", label: "Team" }, { to: "/setup", label: "Setup" }],
+  teacher: [{ to: "/", label: "Dashboard", end: true }, { to: "/exams", label: "Exams" }],
+};
 
 export default function Layout() {
   const { user, signOut, system } = useAuth();
@@ -31,7 +32,7 @@ export default function Layout() {
           <button onClick={signOut} className="text-xs text-cream/70 underline lg:hidden">Sign out</button>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-1 lg:flex-col lg:pb-0" aria-label="Main">
-          {links.map((l) => (
+          {LINKS[user.role].map((l) => (
             <NavLink key={l.to} to={l.to} end={l.end}
               className={({ isActive }) => `whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium ${isActive ? "bg-ink-700 text-gold-300" : "text-cream/80 hover:bg-ink-800"}`}>
               {l.label}
@@ -40,19 +41,22 @@ export default function Layout() {
         </nav>
         <div className="hidden border-t border-ink-700 p-4 lg:block">
           <p className="truncate text-sm font-semibold">{user.name}</p>
-          <p className="mb-2 text-xs text-cream/70">{roleLabel[user.role]}{user.department ? ` · ${user.department}` : ""}</p>
-          {user.role === "chief" && <p className="mb-2 text-xs text-gold-300">View-only access</p>}
+          <p className="text-xs text-gold-300">{user.staff_id}</p>
+          <p className="mb-2 text-xs text-cream/70">{roleTitle(user)}</p>
+          {user.role === "chairman" && <p className="mb-2 text-xs text-gold-300">View-only on papers and marks</p>}
           <button onClick={signOut} className="text-xs text-cream/70 underline hover:text-cream">Sign out</button>
         </div>
       </aside>
       <main className="min-w-0 flex-1 lg:ml-64">
-        <div className="flex flex-wrap items-center justify-end gap-2 border-b border-cream-300 px-4 py-2 sm:px-8">
-          {system?.engine ? (
-            <Badge tone={system.reads_handwriting ? "ok" : "warn"}>
-              AI engine: {system.engine}{system.reads_handwriting ? "" : " · cannot read handwriting"}
-            </Badge>
-          ) : system?.error ? <Badge tone="bad">AI engine unavailable</Badge> : null}
-        </div>
+        {user.role !== "admin" && (
+          <div className="flex flex-wrap items-center justify-end gap-2 border-b border-cream-300 px-4 py-2 sm:px-8">
+            {system?.engine ? (
+              <Badge tone={system.reads_handwriting ? "ok" : "warn"}>
+                AI engine: {system.engine}{system.reads_handwriting ? "" : " · cannot read handwriting"}
+              </Badge>
+            ) : system?.error ? <Badge tone="bad">AI engine unavailable</Badge> : null}
+          </div>
+        )}
         <div className="mx-auto max-w-6xl px-4 py-6 sm:px-8 sm:py-8"><Outlet /></div>
       </main>
     </div>

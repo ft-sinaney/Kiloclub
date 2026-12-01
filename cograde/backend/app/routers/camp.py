@@ -24,7 +24,7 @@ def _team(db: Session, subject: Subject) -> dict:
             sheets[s.uploaded_by] = sheets.get(s.uploaded_by, 0) + 1
 
     def person(a: Assignment, u: User) -> dict:
-        return {"assignment_id": a.id, "user_id": u.id, "name": u.name, "email": u.email, "sheets": sheets.get(u.id, 0)}
+        return {"assignment_id": a.id, "user_id": u.id, "name": u.name, "email": u.email, "staff_id": u.staff_id, "sheets": sheets.get(u.id, 0)}
 
     chiefs = [{**person(a, u), "additionals": [{**person(b, v), "chief_id": b.chief_id} for b, v in rows
                                                  if b.camp_role == CAMP_ADDITIONAL and b.chief_id == u.id]}
@@ -49,7 +49,7 @@ def teacher_pool(user: User = Depends(current_user), db: Session = Depends(get_d
     out = []
     for t in db.scalars(select(User).where(User.role == ROLE_TEACHER, User.active.is_(True)).order_by(User.name)).all():
         rows = db.execute(select(Assignment, Subject).join(Subject, Subject.id == Assignment.subject_id).where(Assignment.user_id == t.id)).all()
-        out.append({"id": t.id, "name": t.name, "email": t.email, "department": t.department.name if t.department else None,
+        out.append({"id": t.id, "name": t.name, "email": t.email, "staff_id": t.staff_id, "department": t.department.name if t.department else None,
                     "assignments": [{"assignment_id": a.id, "subject_id": s.id, "subject": s.name, "camp_role": a.camp_role} for a, s in rows]})
     return out
 
@@ -85,7 +85,7 @@ def assign(body: AssignIn, user: User = Depends(current_user), db: Session = Dep
         raise HTTPException(status.HTTP_409_CONFLICT, f"{teacher.name} is already on this paper's team. Remove them first to change their role.")
     a = Assignment(subject_id=subject.id, user_id=teacher.id, camp_role=body.camp_role, chief_id=body.chief_id, assigned_by=user.id)
     db.add(a)
-    audit(db, user, "camp.assign", f"subject:{subject.id}", user=teacher.id, role=body.camp_role, chief=body.chief_id)
+    audit(db, user, "camp.assign", f"subject:{subject.id}", target_user=teacher.id, role=body.camp_role, chief=body.chief_id)
     db.commit()
     return _team(db, subject)
 
@@ -126,7 +126,7 @@ def unassign(assignment_id: int, user: User = Depends(current_user), db: Session
     else:  # removing a chief: their additionals stay on the paper, unplaced until the chairman moves them
         for b in db.scalars(select(Assignment).where(Assignment.subject_id == subject.id, Assignment.chief_id == a.user_id)).all():
             b.chief_id = None
-    audit(db, user, "camp.unassign", f"subject:{subject.id}", user=a.user_id, role=a.camp_role)
+    audit(db, user, "camp.unassign", f"subject:{subject.id}", target_user=a.user_id, role=a.camp_role)
     db.delete(a)
     db.commit()
     return _team(db, subject)

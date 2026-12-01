@@ -18,10 +18,13 @@ async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     _add_missing_columns()
     _migrate_legacy_roles()
+    _backfill_ids()
     yield
 
 
 NEW_COLUMNS = {
+    "users": [("staff_id", "VARCHAR(20)")],
+    "exams": [("paper_number", "VARCHAR(40)")],
     "answer_sheets": [("usage", "JSON"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME"), ("recheck_note", "TEXT DEFAULT ''")],
     "answers": [("original_marks", "FLOAT"), ("recheck_note", "TEXT DEFAULT ''"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME")],
 }
@@ -36,6 +39,28 @@ def _add_missing_columns() -> None:
             for name, ddl in cols:
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
+def _backfill_ids() -> None:
+    """Give people created before staff IDs existed an ID, and old exams a paper number; then enforce uniqueness."""
+    from .db import SessionLocal
+    from .ids import next_paper_number, next_staff_id
+    from .models import Exam, User
+
+    db = SessionLocal()
+    try:
+        for u in db.query(User).filter(User.staff_id.is_(None)).order_by(User.id).all():
+            u.staff_id = next_staff_id(db, u.role)
+            db.flush()
+        for e in db.query(Exam).filter(Exam.paper_number.is_(None)).order_by(Exam.id).all():
+            e.paper_number = next_paper_number(db)
+            db.flush()
+        db.commit()
+    finally:
+        db.close()
+    with engine.begin() as conn:
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_staff_id ON users (staff_id)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_exams_paper_number ON exams (paper_number)"))
 
 
 def _migrate_legacy_roles() -> None:

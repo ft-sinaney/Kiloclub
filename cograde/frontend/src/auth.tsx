@@ -49,4 +49,15 @@ export function useAuth() {
   return v;
 }
 
-export const roleLabel = { chief: "Principal / Chief", hod: "Head of Department", teacher: "Teacher" } as const;
+/** A short title for the signed-in person: Administrator, Chairperson, or their camp role(s) on papers. */
+export function roleTitle(u: User): string {
+  if (u.role === "admin") return "Administrator";
+  if (u.role === "chairman") return "Chairperson";
+  const a = u.assignments ?? [];
+  if (a.length === 0) return "Teacher · waiting for assignment";
+  const part = (r: string) => a.filter((x) => x.camp_role === r).map((x) => x.subject).join(", ");
+  const bits = [part("chief") && `Chief · ${part("chief")}`, part("additional") && `Additional · ${part("additional")}`].filter(Boolean);
+  return bits.join(" | ");
+}
+
+export const CAMP_LABEL = { chief: "Chief", additional: "Additional" } as const;

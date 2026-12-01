@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import sys
 
-from sqlalchemy import select
+from sqlalchemy import MetaData, select
 
 from . import config
 from .db import Base, SessionLocal, engine
+from .ids import next_staff_id
 from .models import Assignment, Department, Program, Subject, User
 from .security import hash_password
 
@@ -19,8 +20,10 @@ DEMO_PASSWORD = "cograde123"
 
 
 def seed(reset: bool = False) -> None:
-    if reset:
-        Base.metadata.drop_all(engine)
+    if reset:  # reflect first, so tables left by older versions are dropped too
+        meta = MetaData()
+        meta.reflect(bind=engine)
+        meta.drop_all(bind=engine)
     Base.metadata.create_all(engine)
     db = SessionLocal()
     try:
@@ -33,7 +36,8 @@ def seed(reset: bool = False) -> None:
         db.flush()
 
         def user(name, email, role, dept=None):
-            u = User(name=name, email=f"{email}@cograde.test", password_hash=pw, role=role, department_id=dept.id if dept else None)
+            u = User(name=name, email=f"{email}@cograde.test", password_hash=pw, role=role, department_id=dept.id if dept else None,
+                     staff_id=next_staff_id(db, role))
             db.add(u)
             db.flush()
             return u
