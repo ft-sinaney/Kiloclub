@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Field, MiniForm } from "../components/forms";
-import { Badge, Empty, PageHeader, Spinner, useToast } from "../components/ui";
+import { Empty, PageHeader, Spinner, useToast } from "../components/ui";
 import type { CatalogDept } from "../types";
 
 /** Chairperson: the structure of the camp (departments, classes, subjects) and the pool of teachers. */
@@ -15,14 +15,13 @@ export default function Setup() {
   const [dept, setDept] = useState("");
   const [prog, setProg] = useState({ name: "", department_id: "" });
   const [sub, setSub] = useState({ name: "", code: "", semester: "1", program_id: "" });
-  const [tch, setTch] = useState({ name: "", email: "", password: "", department_id: "", staff_id: "" });
   const programs = (tree ?? []).flatMap((d) => d.programs.map((p) => ({ ...p, dept: d.name })));
 
   return (
     <>
       <PageHeader eyebrow="Chairperson" title="Setup" />
-      <p className="mb-6 max-w-2xl text-sm text-ink-600">Create the classes and subjects the camp will valuate, and add teachers to the pool. Then use <strong>Team</strong> to choose each subject's chief and additionals, and <strong>Exams</strong> to create the question papers.</p>
-      <div className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <p className="mb-6 max-w-2xl text-sm text-ink-600">Create the departments, classes and subjects the camp will valuate. Then use <strong>Team</strong> to allocate chiefs and additionals from the teachers, and <strong>Exams</strong> to create each exam and give it to a chief.</p>
+      <div className="mb-8 grid gap-4 md:grid-cols-3">
         <MiniForm title="Department" submit="Add department" disabled={!dept.trim()} onSubmit={async () => { await api.post("/org/departments", { name: dept }); setDept(""); done("Department added"); }}>
           <Field label="Name" value={dept} set={setDept} />
         </MiniForm>
@@ -35,13 +34,6 @@ export default function Setup() {
           <Field label="Code (unique)" required={false} value={sub.code} set={(v) => setSub({ ...sub, code: v })} />
           <Field label="Semester" type="number" value={sub.semester} set={(v) => setSub({ ...sub, semester: v })} />
           <div><label className="label">Class<select className="field mt-1" value={sub.program_id} onChange={(e) => setSub({ ...sub, program_id: e.target.value })} required><option value="">Choose…</option>{programs.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.dept}</option>)}</select></label></div>
-        </MiniForm>
-        <MiniForm title="Teacher" submit="Create teacher account" onSubmit={async () => { await api.post("/org/teachers", { ...tch, department_id: tch.department_id ? Number(tch.department_id) : null, staff_id: tch.staff_id || null }); setTch({ name: "", email: "", password: "", department_id: "", staff_id: "" }); done("Teacher added to the pool"); }}>
-          <Field label="Name" value={tch.name} set={(v) => setTch({ ...tch, name: v })} />
-          <Field label="Email" type="email" value={tch.email} set={(v) => setTch({ ...tch, email: v })} />
-          <Field label="Temporary password (8+ characters)" type="password" value={tch.password} set={(v) => setTch({ ...tch, password: v })} />
-          <Field label="Staff ID (optional)" required={false} value={tch.staff_id} set={(v) => setTch({ ...tch, staff_id: v })} hint="Unique. Leave empty to generate one, like TCH-0008." />
-          <div><label className="label">Department (optional)<select className="field mt-1" value={tch.department_id} onChange={(e) => setTch({ ...tch, department_id: e.target.value })}><option value="">None</option>{(tree ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label></div>
         </MiniForm>
       </div>
 
@@ -60,10 +52,6 @@ export default function Setup() {
                       {p.subjects.map((s) => (
                         <li key={s.id}>
                           <p className="font-semibold">{s.name} <span className="font-normal text-ink-600">· {s.code || "no code"} · Sem {s.semester}</span></p>
-                          <p className="text-xs text-ink-600">
-                            {s.chiefs.length ? <>Chief: {s.chiefs.map((c) => c.name).join(", ")}</> : <Badge tone="warn">No chief yet</Badge>}
-                            {s.additionals.length > 0 && <> · {s.additionals.length} additional{s.additionals.length === 1 ? "" : "s"}</>}
-                          </p>
                         </li>
                       ))}
                     </ul>

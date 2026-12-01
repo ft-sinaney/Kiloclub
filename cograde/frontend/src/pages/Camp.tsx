@@ -1,125 +1,103 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../api";
-import { Badge, Empty, PageHeader, Spinner, useToast } from "../components/ui";
-import type { CampPaper, CampPerson, PoolTeacher } from "../types";
+import { Badge, Empty, Modal, PageHeader, Spinner, useToast } from "../components/ui";
+import type { CampOverview, CampPerson } from "../types";
 
-/** Chairperson: choose each paper's chief and additionals from ALL teachers, and place additionals under a chief. */
+/**
+ * Chairperson: allocate the teachers. Chiefs first (each gets a unique code), then the rest as additionals,
+ * each placed under a chief. A chief with their additionals and exams is a bubble.
+ */
 export default function Camp() {
   const toast = useToast();
-  const [papers, setPapers] = useState<CampPaper[] | null>(null);
-  const [pool, setPool] = useState<PoolTeacher[]>([]);
-  const load = useCallback(() => {
-    api.get<CampPaper[]>("/camp/overview").then(setPapers);
-    api.get<PoolTeacher[]>("/camp/teachers").then(setPool);
-  }, []);
+  const [ov, setOv] = useState<CampOverview | null>(null);
+  const [pickFor, setPickFor] = useState<CampPerson | null>(null);
+  const load = useCallback(() => { api.get<CampOverview>("/camp/overview").then(setOv); }, []);
   useEffect(() => { load(); }, [load]);
 
-  async function run(fn: () => Promise<unknown>, ok: string) {
-    try { await fn(); toast(ok); load(); } catch (err) { toast(err instanceof ApiError ? err.message : "Failed", "bad"); }
+  async function run(fn: () => Promise<CampOverview>, ok: string) {
+    try { setOv(await fn()); toast(ok); } catch (err) { toast(err instanceof ApiError ? err.message : "Failed", "bad"); }
   }
-  const assign = (subject_id: number, user_id: number, camp_role: string, chief_id: number | null = null) =>
-    run(() => api.post("/camp/assignments", { subject_id, user_id, camp_role, chief_id }), camp_role === "chief" ? "Chief assigned" : "Additional assigned");
+  const makeChief = (u: CampPerson) => run(() => api.post<CampOverview>("/camp/chiefs", { user_id: u.user_id }), `${u.name} is now a chief`);
+  const makeAdditional = (u: CampPerson, chief: number) => { setPickFor(null); return run(() => api.post<CampOverview>("/camp/additionals", { user_id: u.user_id, chief_id: chief }), `${u.name} allocated as an additional`); };
+  const move = (u: CampPerson, chief: number) => run(() => api.patch<CampOverview>(`/camp/additionals/${u.user_id}`, { chief_id: chief }), `${u.name} moved`);
+  const remove = (u: CampPerson) => run(() => api.del<CampOverview>(`/camp/members/${u.user_id}`), `${u.name} is back in the pool`);
+
+  if (!ov) return <><PageHeader eyebrow="Chairperson" title="Team" /><Spinner /></>;
+  const total = ov.unallocated.length + ov.chiefs.reduce((n, c) => n + 1 + c.additionals.length, 0);
 
   return (
     <>
       <PageHeader eyebrow="Chairperson" title="Team" />
-      <p className="mb-6 max-w-2xl text-sm text-ink-600">For each paper, choose a <strong>chief</strong> (prepares the question paper and rubric, rechecks sheets) and the <strong>additionals</strong> under them (valuate the answer sheets). Anyone in the teacher pool can be chosen, whatever their department. Add teachers to the pool in <strong>Setup</strong>.</p>
-      {!papers ? <Spinner /> : papers.length === 0 ? <Empty title="No subjects yet">Create classes and subjects in Setup first.</Empty> : (
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
-          <div className="space-y-5">
-            {papers.map((p) => <PaperCard key={p.subject_id} paper={p} pool={pool} onAssign={assign}
-              onMove={(a, chief) => run(() => api.patch(`/camp/assignments/${a}`, { chief_id: chief }), "Moved")}
-              onRemove={(a) => run(() => api.del(`/camp/assignments/${a}`), "Removed from the team")} />)}
-          </div>
-          <aside className="card h-fit p-4 xl:sticky xl:top-4">
-            <h2 className="text-xl font-semibold">Teacher pool <span className="font-sans text-sm font-normal text-ink-600">({pool.length})</span></h2>
-            <ul className="mt-2 divide-y divide-cream-200 text-sm">
-              {pool.map((t) => (
-                <li key={t.id} className="py-2">
-                  <p className="font-semibold">{t.name} <span className="font-normal text-ink-600">· {t.staff_id}</span></p>
-                  {t.assignments.length === 0 ? <p className="text-xs text-ink-600">Not assigned yet</p> : (
-                    <p className="text-xs text-ink-600">{t.assignments.map((a) => `${a.camp_role === "chief" ? "Chief" : "Additional"} · ${a.subject}`).join(" | ")}</p>
-                  )}
-                </li>
-              ))}
-              {pool.length === 0 && <li className="py-2 text-ink-600">No teachers yet. Add some in Setup.</li>}
-            </ul>
-          </aside>
-        </div>
+      <p className="mb-6 max-w-2xl text-sm text-ink-600"><strong>Step 1:</strong> make some of the teachers chiefs. Each gets a unique code. <strong>Step 2:</strong> allocate the remaining teachers as additionals, choosing which chief each one works under. A chief, their additionals and their exams form a bubble that shares the question paper, answer key and rubric.</p>
+
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <section aria-label="Chiefs and their additionals" className="space-y-4">
+          <h2 className="text-2xl font-semibold">Chiefs <span className="font-sans text-sm font-normal text-ink-600">({ov.chiefs.length})</span></h2>
+          {ov.chiefs.length === 0 && <Empty title="No chiefs yet">Start by making a teacher a chief, from the list on the right.</Empty>}
+          {ov.chiefs.map((c) => (
+            <article key={c.user_id} className="card p-4" aria-label={`${c.chief_code} ${c.name}`}>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-lg font-semibold"><Badge tone="gold">{c.chief_code}</Badge> {c.name}</p>
+                  <p className="text-xs text-ink-600">{c.staff_id}{c.department && ` · ${c.department}`}</p>
+                </div>
+                <button className="btn-danger btn-sm" aria-label={`Remove chief ${c.name}`} onClick={() => remove(c)}>Remove</button>
+              </div>
+              <p className="mt-2 text-xs text-ink-600">{c.exams.length === 0 ? "No exams yet." : <>Exams: {c.exams.map((e) => `${e.paper_number} ${e.title}`).join(" · ")}</>}</p>
+              <ul className="mt-2 divide-y divide-cream-200 rounded-md border border-cream-200 bg-white px-3 text-sm">
+                {c.additionals.length === 0 && <li className="py-2 text-xs text-ink-600">No additionals under this chief yet.</li>}
+                {c.additionals.map((a) => (
+                  <li key={a.user_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                    <span>{a.name} <span className="text-xs text-ink-600">· {a.staff_id}{a.sheets > 0 && ` · ${a.sheets} sheet${a.sheets === 1 ? "" : "s"}`}</span></span>
+                    <span className="flex items-center gap-1.5">
+                      {ov.chiefs.length > 1 && (
+                        <select aria-label={`Move ${a.name} to another chief`} className="field w-auto py-1 text-xs" value={c.user_id} disabled={a.sheets > 0}
+                          title={a.sheets > 0 ? "Already valuated sheets, so they stay with this chief" : undefined} onChange={(e) => move(a, Number(e.target.value))}>
+                          {ov.chiefs.map((o) => <option key={o.user_id} value={o.user_id}>Under {o.chief_code}</option>)}
+                        </select>
+                      )}
+                      <button className="btn-danger btn-sm" aria-label={`Remove ${a.name}`} disabled={a.sheets > 0} onClick={() => remove(a)}>Remove</button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </section>
+
+        <aside aria-label="Teachers not allocated" className="card h-fit p-4 xl:sticky xl:top-4">
+          <h2 className="text-2xl font-semibold">Not allocated <span className="font-sans text-sm font-normal text-ink-600">({ov.unallocated.length} of {total})</span></h2>
+          {ov.chairman && <p className="mt-1 text-xs text-ink-600">Chairperson: {ov.chairman.name} ({ov.chairman.staff_id}), who is not in this list.</p>}
+          <ul className="mt-2 divide-y divide-cream-200 text-sm">
+            {ov.unallocated.map((u) => (
+              <li key={u.user_id} className="py-2.5">
+                <p className="font-semibold">{u.name} <span className="font-normal text-ink-600">· {u.staff_id}</span></p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <button className="btn-primary btn-sm" onClick={() => makeChief(u)}>Make chief</button>
+                  <button className="btn-ghost btn-sm" disabled={ov.chiefs.length === 0} title={ov.chiefs.length === 0 ? "Allocate a chief first" : undefined} onClick={() => setPickFor(u)}>Make additional</button>
+                </div>
+              </li>
+            ))}
+            {ov.unallocated.length === 0 && <li className="py-2 text-ink-600">Everyone is allocated.</li>}
+          </ul>
+        </aside>
+      </div>
+
+      {pickFor && (
+        <Modal title={`Which chief will ${pickFor.name} work under?`} onClose={() => setPickFor(null)}>
+          <ul className="mt-3 space-y-2">
+            {ov.chiefs.map((c) => (
+              <li key={c.user_id}>
+                <button className="btn-ghost w-full justify-between text-left" onClick={() => makeAdditional(pickFor, c.user_id)}>
+                  <span><strong>{c.chief_code}</strong> · {c.name}</span>
+                  <span className="text-xs font-normal text-ink-600">{c.additionals.length} additional{c.additionals.length === 1 ? "" : "s"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button className="btn-ghost mt-4" onClick={() => setPickFor(null)}>Cancel</button>
+        </Modal>
       )}
     </>
-  );
-}
-
-function PaperCard({ paper, pool, onAssign, onMove, onRemove }: {
-  paper: CampPaper; pool: PoolTeacher[];
-  onAssign: (subject: number, user: number, role: string, chief?: number | null) => void;
-  onMove: (assignment: number, chief: number | null) => void; onRemove: (assignment: number) => void;
-}) {
-  const onTeam = new Set([...paper.chiefs.flatMap((c) => [c.user_id, ...c.additionals.map((a) => a.user_id)]), ...paper.unplaced_additionals.map((a) => a.user_id)]);
-  const free = pool.filter((t) => !onTeam.has(t.id));
-  const [chiefPick, setChiefPick] = useState("");
-  const [addPick, setAddPick] = useState("");
-  const [addUnder, setAddUnder] = useState("");
-  const person = (a: CampPerson, chiefs: number | null) => (
-    <li key={a.assignment_id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-      <span>{a.name} <span className="text-xs text-ink-600">· {a.staff_id}{a.sheets > 0 && ` · ${a.sheets} sheet${a.sheets === 1 ? "" : "s"}`}</span></span>
-      <span className="flex items-center gap-1.5">
-        {paper.chiefs.length > 0 && (
-          <select aria-label={`Move ${a.name} to a chief`} className="field w-auto py-1 text-xs" value={chiefs ?? ""} onChange={(e) => onMove(a.assignment_id, e.target.value ? Number(e.target.value) : null)}>
-            <option value="">No chief</option>{paper.chiefs.map((c) => <option key={c.user_id} value={c.user_id}>Under {c.name}</option>)}
-          </select>
-        )}
-        <button className="btn-danger btn-sm" aria-label={`Remove ${a.name}`} onClick={() => onRemove(a.assignment_id)}>Remove</button>
-      </span>
-    </li>
-  );
-  return (
-    <section className="card p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-2xl font-semibold">{paper.name}</h2>
-        <p className="text-xs text-ink-600">{paper.code || "no code"} · {paper.program} · Sem {paper.semester} · {paper.exams} exam{paper.exams === 1 ? "" : "s"}</p>
-      </div>
-      {paper.chiefs.length === 0 && <p className="mt-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-1.5 text-xs text-warn">No chief yet, so nobody can upload this paper's question paper.</p>}
-      <div className="mt-3 space-y-3">
-        {paper.chiefs.map((c) => (
-          <div key={c.assignment_id} className="rounded-md border border-cream-200 bg-white p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-semibold"><Badge tone="gold">Chief</Badge> {c.name} <span className="text-xs font-normal text-ink-600">· {c.staff_id}</span></p>
-              <button className="btn-danger btn-sm" aria-label={`Remove chief ${c.name}`} onClick={() => onRemove(c.assignment_id)}>Remove</button>
-            </div>
-            <ul className="mt-1 divide-y divide-cream-200 pl-4 text-sm">
-              {c.additionals.length === 0 && <li className="py-1.5 text-xs text-ink-600">No additionals under this chief yet.</li>}
-              {c.additionals.map((a) => person(a, c.user_id))}
-            </ul>
-          </div>
-        ))}
-        {paper.unplaced_additionals.length > 0 && (
-          <div className="rounded-md border border-warn/40 bg-warn/5 p-3">
-            <p className="text-sm font-semibold text-warn">Additionals not under a chief</p>
-            <ul className="divide-y divide-cream-200 text-sm">{paper.unplaced_additionals.map((a) => person(a, null))}</ul>
-          </div>
-        )}
-      </div>
-      <div className="mt-3 grid gap-2 border-t border-cream-200 pt-3">
-        <div className="flex flex-wrap gap-2">
-          <select aria-label={`Choose a chief for ${paper.name}`} className="field min-w-[12rem] flex-1 py-1.5 text-sm" value={chiefPick} onChange={(e) => setChiefPick(e.target.value)}>
-            <option value="">Add a chief…</option>{free.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.staff_id}</option>)}
-          </select>
-          <button className="btn-primary btn-sm" disabled={!chiefPick} onClick={() => { onAssign(paper.subject_id, Number(chiefPick), "chief"); setChiefPick(""); }}>Add</button>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <select aria-label={`Choose an additional for ${paper.name}`} className="field min-w-[12rem] flex-1 py-1.5 text-sm" value={addPick} onChange={(e) => setAddPick(e.target.value)}>
-            <option value="">Add an additional…</option>{free.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.staff_id}</option>)}
-          </select>
-          {paper.chiefs.length > 0 && (
-            <select aria-label="Under which chief" className="field w-auto min-w-[10rem] py-1.5 text-sm" value={addUnder} onChange={(e) => setAddUnder(e.target.value)}>
-              <option value="">No chief</option>{paper.chiefs.map((c) => <option key={c.user_id} value={c.user_id}>Under {c.name}</option>)}
-            </select>
-          )}
-          <button className="btn-primary btn-sm" disabled={!addPick} onClick={() => { onAssign(paper.subject_id, Number(addPick), "additional", addUnder ? Number(addUnder) : null); setAddPick(""); }}>Add</button>
-        </div>
-      </div>
-    </section>
   );
 }

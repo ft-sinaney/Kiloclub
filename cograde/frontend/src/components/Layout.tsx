@@ -16,8 +16,8 @@ export function Logo({ dark = false }: { dark?: boolean }) {
 }
 
 const LINKS: Record<Role, { to: string; label: string; end?: boolean }[]> = {
-  admin: [{ to: "/", label: "Chairpersons", end: true }],
-  chairman: [{ to: "/", label: "Dashboard", end: true }, { to: "/exams", label: "Exams" }, { to: "/team", label: "Team" }, { to: "/setup", label: "Setup" }],
+  admin: [{ to: "/", label: "Teachers", end: true }],
+  chairman: [{ to: "/", label: "Dashboard", end: true }, { to: "/exams", label: "Exams" }, { to: "/results", label: "Results" }, { to: "/team", label: "Team" }, { to: "/setup", label: "Setup" }],
   teacher: [{ to: "/", label: "Dashboard", end: true }, { to: "/exams", label: "Exams" }],
 };
 

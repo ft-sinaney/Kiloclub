@@ -1,7 +1,7 @@
 """Exams: question paper + syllabus upload, question list, rubric (generate / upload / edit / approve)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, Field
@@ -9,21 +9,21 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import config
-from ..access import exam_caps, get_exam_for, require_prepare, require_role, visible_subject_ids
+from ..access import exam_caps, get_exam_for, require_role, visible_exam_filter
 from ..ai import get_provider
 from ..ai.documents import load_upload
 from ..ai.types import ProviderError, QuestionSpec
 from ..db import get_db
 from ..ids import clean_code, next_paper_number
 from ..files import exam_dir, read_file, write_file
-from ..models import ROLE_CHAIRMAN, AuditLog, Exam, Question, Subject, User
+from ..models import CAMP_CHIEF, ROLE_CHAIRMAN, AuditLog, Exam, Question, Subject, User
 from ..rubric import CSV_TEMPLATE, normalize_criteria, parse_rubric_csv, parse_rubric_json, rubric_problems
 from ..security import current_user
 from ..serializers import exam_out
 
 
 def exam_view(db: Session, user: User, exam: Exam, detail: bool = True) -> dict:
-    return exam_out(exam, detail=detail, caps=exam_caps(db, user, exam))
+    return exam_out(exam, detail=detail, caps=exam_caps(user, exam))
 
 router = APIRouter(prefix="/api", tags=["exams"])
 
@@ -106,13 +106,14 @@ def _analyse(exam: Exam) -> str | None:
 
 
 @router.get("/exams")
-def list_exams(subject_id: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    ids = visible_subject_ids(db, user)
+def list_exams(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The exams the user may read: the chairperson sees all, a chief and their additionals see the chief's."""
     q = select(Exam).order_by(Exam.created_at.desc())
-    if ids is not None:
-        q = q.where(Exam.subject_id.in_(ids or {-1}))
-    if subject_id is not None:
-        q = q.where(Exam.subject_id == subject_id)
+    cond = visible_exam_filter(user)
+    if user.role == "admin":
+        return []
+    if cond is not None:
+        q = q.where(cond)
     return [exam_view(db, user, e, detail=False) for e in db.scalars(q).all()]
 
 
@@ -120,6 +121,10 @@ class ExamIn(BaseModel):
     subject_id: int
     title: str = Field(min_length=2, max_length=160)
     paper_number: str | None = None
+    chief_id: int
+    start_date: date
+    end_date: date
+    semester: int | None = Field(default=None, ge=1, le=12)
 
 
 def _check_unique_exam(db: Session, title: str, number: str, exclude_id: int | None = None) -> None:
@@ -135,24 +140,39 @@ def _check_unique_exam(db: Session, title: str, number: str, exclude_id: int | N
         raise HTTPException(status.HTTP_409_CONFLICT, f"Paper number {number} is already used. Numbers must be unique.")
 
 
+def _chief_or_422(db: Session, chief_id: int) -> User:
+    chief = db.get(User, chief_id)
+    if chief is None or chief.camp_role != CAMP_CHIEF or not chief.active:
+        raise HTTPException(422, "Choose one of the allocated chiefs")
+    return chief
+
+
+def _check_dates(start: date, end: date) -> None:
+    if end < start:
+        raise HTTPException(422, "The end date cannot be before the start date")
+
+
 @router.post("/exams", status_code=201)
 def create_exam(body: ExamIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """The chairperson creates the exam: a unique name and paper number for a paper (subject).
-    The chief of that paper then uploads the question paper and syllabus and builds the rubric."""
+    """The chairperson creates the exam: class and subject, semester, dates, a unique name and paper number, and the
+    chief who will run it. The chief uploads the question paper and syllabus and builds the rubric."""
     require_role(user, ROLE_CHAIRMAN)
     subject = db.get(Subject, body.subject_id)
     if subject is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found")
+    chief = _chief_or_422(db, body.chief_id)
+    _check_dates(body.start_date, body.end_date)
     title = body.title.strip()
     try:
         number = clean_code(body.paper_number, "Paper number") if body.paper_number else next_paper_number(db)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     _check_unique_exam(db, title, number)
-    exam = Exam(subject_id=subject.id, title=title, paper_number=number, created_by=user.id)
+    exam = Exam(subject_id=subject.id, title=title, paper_number=number, created_by=user.id, chief_id=chief.id,
+                semester=body.semester or subject.semester, start_date=body.start_date, end_date=body.end_date)
     db.add(exam)
     db.flush()
-    audit(db, user, "exam.create", f"exam:{exam.id}", title=title, paper_number=number)
+    audit(db, user, "exam.create", f"exam:{exam.id}", title=title, paper_number=number, chief=chief.chief_code)
     db.commit()
     return exam_view(db, user, exam)
 
@@ -160,23 +180,36 @@ def create_exam(body: ExamIn, user: User = Depends(current_user), db: Session = 
 class ExamPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=160)
     paper_number: str | None = None
+    chief_id: int | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    semester: int | None = Field(default=None, ge=1, le=12)
 
 
 @router.patch("/exams/{exam_id}")
-def rename_exam(exam_id: int, body: ExamPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Chairperson corrects the name or number, until the first answer sheet exists."""
+def update_exam(exam_id: int, body: ExamPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Chairperson corrects the exam. Dates and semester can always change; the name, number and chief are fixed
+    once the first answer sheet exists."""
     require_role(user, ROLE_CHAIRMAN)
     exam = get_exam_for(db, user, exam_id)
-    if exam.sheets:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Answer sheets already exist, so the paper's name and number are fixed.")
+    fixed = bool(exam.sheets)
+    if fixed and (body.title or body.paper_number or (body.chief_id and body.chief_id != exam.chief_id)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Answer sheets already exist, so the paper's name, number and chief are fixed.")
     title = body.title.strip() if body.title else exam.title
     try:
         number = clean_code(body.paper_number, "Paper number") if body.paper_number else exam.paper_number
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     _check_unique_exam(db, title, number, exclude_id=exam.id)
-    exam.title, exam.paper_number = title, number
-    audit(db, user, "exam.rename", f"exam:{exam.id}", title=title, paper_number=number)
+    if body.chief_id:
+        exam.chief_id = _chief_or_422(db, body.chief_id).id
+    start, end = body.start_date or exam.start_date, body.end_date or exam.end_date
+    if start and end:
+        _check_dates(start, end)
+    exam.title, exam.paper_number, exam.start_date, exam.end_date = title, number, start, end
+    if body.semester:
+        exam.semester = body.semester
+    audit(db, user, "exam.update", f"exam:{exam.id}", title=title, paper_number=number)
     db.commit()
     return exam_view(db, user, exam)
 

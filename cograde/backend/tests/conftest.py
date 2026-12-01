@@ -45,7 +45,8 @@ def auth(client):
 
     def _auth(who: str) -> dict:
         if who not in tokens:
-            r = client.post("/api/auth/login", json={"email": f"{who}@cograde.test", "password": DEMO_PASSWORD})
+            login = {"chairman": "meera"}.get(who, who)   # Dr. Meera Nair is the seeded chairperson
+            r = client.post("/api/auth/login", json={"email": f"{login}@cograde.test", "password": DEMO_PASSWORD})
             assert r.status_code == 200, r.text
             tokens[who] = {"Authorization": f"Bearer {r.json()['token']}"}
         return tokens[who]
@@ -55,7 +56,7 @@ def auth(client):
 
 @pytest.fixture(scope="session")
 def os_subject_id(client, auth):
-    subs = client.get("/api/org/subjects", headers=auth("anupama")).json()
+    subs = client.get("/api/org/subjects", headers=auth("chairman")).json()
     return next(s["id"] for s in subs if s["name"] == "Operating Systems")
 
 
@@ -66,10 +67,15 @@ def read_sample(name: str) -> str:
 _counter = iter(range(1, 10_000))
 
 
+def uid(client, auth, who):
+    return client.get("/api/auth/me", headers=auth(who)).json()["id"]
+
+
 def make_exam(client, auth, subject_id, title=None, syllabus=True, chief="rajan", paper_number=None):
-    """The real flow: the chairperson creates the exam, then the paper's chief uploads the paper and syllabus."""
+    """The real flow: the chairperson creates the exam and names its chief, then that chief uploads the paper."""
     n = next(_counter)
-    body = {"subject_id": subject_id, "title": title or f"Test paper {n}"}
+    body = {"subject_id": subject_id, "title": title or f"Test paper {n}", "chief_id": uid(client, auth, chief),
+            "start_date": "2026-12-01", "end_date": "2026-12-10"}
     if paper_number:
         body["paper_number"] = paper_number
     r = client.post("/api/exams", json=body, headers=auth("chairman"))
@@ -92,10 +98,10 @@ def approved_exam(client, auth, subject_id, title=None, chief="rajan"):
 
 
 def new_teacher(client, auth, label="t"):
-    """A brand-new teacher in the pool with no assignments. Returns (user id, auth headers)."""
+    """A brand-new teacher created by the admin, in the pool and not allocated. Returns (user id, auth headers)."""
     n = next(_counter)
     email = f"{label}{n}@cograde.test"
-    r = client.post("/api/org/teachers", json={"name": f"Fresh Teacher {n}", "email": email, "password": "password123"}, headers=auth("chairman"))
+    r = client.post("/api/org/teachers", json={"name": f"Fresh Teacher {n}", "email": email, "password": "password123"}, headers=auth("admin"))
     assert r.status_code == 201, r.text
     token = client.post("/api/auth/login", json={"email": email, "password": "password123"}).json()["token"]
     return r.json()["id"], {"Authorization": f"Bearer {token}"}

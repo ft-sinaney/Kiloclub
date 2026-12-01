@@ -1,6 +1,6 @@
 """End-to-end: chairman creates the exam -> chief uploads paper + builds/approves rubric -> additional valuates
 -> chief rechecks -> chairman reads results."""
-from tests.conftest import approved_exam, make_exam, new_teacher, read_sample
+from tests.conftest import approved_exam, make_exam, new_teacher, read_sample, uid
 
 
 def _upload(client, headers, exam_id, roll, text, name=""):
@@ -29,7 +29,8 @@ def test_questions_parsed_with_marks_when_the_chief_uploads_the_paper(client, au
 
 
 def test_new_exam_is_an_empty_shell_until_the_chief_uploads(client, auth, os_subject_id):
-    r = client.post("/api/exams", json={"subject_id": os_subject_id, "title": "Shell paper"}, headers=auth("chairman")).json()
+    body = {"subject_id": os_subject_id, "title": "Shell paper", "chief_id": uid(client, auth, "rajan"), "start_date": "2026-12-01", "end_date": "2026-12-05"}
+    r = client.post("/api/exams", json=body, headers=auth("chairman")).json()
     assert r["questions"] == [] and not r["has_question_paper"]
     # rubric can't be built from nothing
     assert client.post(f"/api/exams/{r['id']}/rubric/generate", headers=auth("rajan")).status_code == 409
@@ -188,7 +189,7 @@ def test_only_the_responsible_chief_rechecks(client, auth, os_subject_id):
     s = _upload(client, auth("anupama"), exam["id"], "RC2", read_sample("answers_ria_good.txt"))
     sheet = _finish(client, auth("anupama"), s["id"])
     a = sheet["answers"][0]
-    for who in ("gopal", "joseph", "anupama", "chairman", "suresh"):
+    for who in ("gopal", "latha", "divya", "joseph", "anupama", "chairman", "suresh"):
         assert client.post(f"/api/answers/{a['id']}/recheck", json={"marks": 1, "note": "not mine"}, headers=auth(who)).status_code == 403, who
         assert client.post(f"/api/sheets/{s['id']}/recheck", json={}, headers=auth(who)).status_code == 403, who
     caps = client.get(f"/api/sheets/{s['id']}", headers=auth("rajan")).json()
@@ -199,13 +200,39 @@ def test_only_the_responsible_chief_rechecks(client, auth, os_subject_id):
     assert not caps["can_edit"] and not caps["can_recheck"]
 
 
-def test_chief_cannot_recheck_a_question_the_additional_has_not_verified(client, auth, os_subject_id):
+def test_chief_edits_unverified_answers_in_the_bubble_and_rechecks_verified_ones(client, auth, os_subject_id):
     exam = approved_exam(client, auth, os_subject_id)
     s = _upload(client, auth("anupama"), exam["id"], "RC3", read_sample("answers_arun_weak.txt"))
-    flagged = next(a for a in client.get(f"/api/sheets/{s['id']}", headers=auth("rajan")).json()["answers"] if a["status"] == "flagged")
-    assert client.post(f"/api/answers/{flagged['id']}/recheck", json={"marks": 1, "note": "too early"}, headers=auth("rajan")).status_code == 409
-    # the chief cannot use the additional's endpoints to bypass this
-    assert client.patch(f"/api/answers/{flagged['id']}", json={"final_marks": 1, "verify": True}, headers=auth("rajan")).status_code == 403
+    chief = auth("rajan")
+    answers = {a["question_number"]: a for a in client.get(f"/api/sheets/{s['id']}", headers=chief).json()["answers"]}
+    flagged = answers["3"]
+    # recheck is for verified questions only
+    assert client.post(f"/api/answers/{flagged['id']}/recheck", json={"marks": 1, "note": "too early"}, headers=chief).status_code == 409
+    # but the chief can edit the reading, re-mark and set marks on a question nobody has verified yet
+    text = "Deadlock is when processes wait for each other forever. Mutual exclusion, hold and wait, no pre-emption and circular wait."
+    r = client.patch(f"/api/answers/{flagged['id']}", json={"transcript": text, "regrade": True}, headers=chief)
+    assert r.status_code == 200 and r.json()["status"] == "ai_scored"
+    r = client.patch(f"/api/answers/{flagged['id']}", json={"final_marks": 5, "verify": True, "teacher_note": "Chief verified"}, headers=chief)
+    assert r.status_code == 200 and r.json()["status"] == "verified" and r.json()["final_marks"] == 5
+    # once verified, changing marks goes through recheck (reason required, original kept)
+    assert client.patch(f"/api/answers/{flagged['id']}", json={"final_marks": 4}, headers=chief).status_code == 409
+    assert client.post(f"/api/answers/{flagged['id']}/regrade", headers=chief).status_code == 409
+    # a chief from another bubble cannot edit
+    assert client.patch(f"/api/answers/{answers['1']['id']}", json={"final_marks": 1}, headers=auth("gopal")).status_code == 403
+    # the examiner still owns the rest of the sheet
+    assert client.patch(f"/api/answers/{answers['1']['id']}", json={"final_marks": 1, "verify": True}, headers=auth("anupama")).status_code == 200
+
+
+def test_chief_may_approve_without_changing_anything(client, auth, os_subject_id):
+    exam = approved_exam(client, auth, os_subject_id)
+    s = _upload(client, auth("anupama"), exam["id"], "AP1", read_sample("answers_ria_good.txt"))
+    _finish(client, auth("anupama"), s["id"])
+    done = client.post(f"/api/sheets/{s['id']}/recheck", json={}, headers=auth("rajan")).json()
+    assert done["rechecked_by"] == "Prof. Rajan Menon" and done["recheck_changes"] == 0
+    # approved: locked for the examiner AND for the chief until reopened
+    first = done["answers"][0]
+    assert client.patch(f"/api/answers/{first['id']}", json={"verify": False}, headers=auth("anupama")).status_code == 403
+    assert client.post(f"/api/answers/{first['id']}/recheck", json={"marks": 0, "note": "locked"}, headers=auth("rajan")).status_code == 409
 
 
 # ---- results, dashboards ---------------------------------------------------------------------
@@ -227,5 +254,5 @@ def test_dashboards_are_scoped_by_role(client, auth, os_subject_id):
     assert chair["exams"] > 0
     _, fresh = new_teacher(client, auth)
     assert client.get("/api/dashboard", headers=fresh).json()["totals"]["exams"] == 0            # in the pool, unassigned
-    assert client.get("/api/dashboard", headers=auth("divya")).json()["totals"]["exams"] == 0    # other paper
+    assert client.get("/api/dashboard", headers=auth("latha")).json()["totals"]["exams"] == 0    # a chief with no exams yet
     assert client.get("/api/dashboard", headers=auth("rajan")).json()["totals"]["exams"] > 0

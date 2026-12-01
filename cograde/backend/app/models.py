@@ -6,9 +6,9 @@ shares that subject's exams and rubrics.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -18,8 +18,8 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-# Account roles. "chief" and "additional" are NOT account types: the chairman assigns them per paper
-# (see Assignment), so the same teacher can be chief for one paper and an additional for another.
+# Account roles. Everyone except the admin is a teacher. The admin appoints ONE teacher as chairman. The chairman
+# then allocates other teachers as chiefs and additionals (User.camp_role), which are not account types.
 ROLE_ADMIN = "admin"
 ROLE_CHAIRMAN = "chairman"
 ROLE_TEACHER = "teacher"
@@ -57,27 +57,6 @@ class Subject(Base):
     exams: Mapped[list["Exam"]] = relationship(back_populates="subject", cascade="all, delete-orphan")
 
 
-class Assignment(Base):
-    """A teacher's camp role on one paper (subject), set by the chairman.
-
-    chief       heads the paper's valuation: prepares the paper and rubric, rechecks additionals' sheets
-    additional  valuates answer sheets; `chief_id` is the chief this additional reports to (None = any chief
-                of the paper may recheck their sheets)
-    """
-
-    __tablename__ = "assignments"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"))
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    camp_role: Mapped[str] = mapped_column(String(20))
-    chief_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    assigned_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    subject: Mapped[Subject] = relationship()
-    user: Mapped["User"] = relationship(foreign_keys=[user_id])
-    __table_args__ = (UniqueConstraint("subject_id", "user_id"),)
-
-
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -89,7 +68,11 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20))
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    department: Mapped[Department | None] = relationship()
+    # Camp allocation by the chairman. A chief heads a "bubble": their additionals plus their exams.
+    camp_role: Mapped[str | None] = mapped_column(String(20), nullable=True)  # chief | additional | None
+    chief_code: Mapped[str | None] = mapped_column(String(20), unique=True, nullable=True)  # e.g. CHIEF-001
+    chief_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)  # an additional's chief
+    department: Mapped[Department | None] = relationship(foreign_keys=[department_id])
 
 
 class Exam(Base):
@@ -101,6 +84,10 @@ class Exam(Base):
     title: Mapped[str] = mapped_column(String(160))  # the question paper's name; unique (checked case-insensitively)
     paper_number: Mapped[str | None] = mapped_column(String(40), unique=True, nullable=True)  # unique, e.g. QP-0003
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    chief_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)  # the chief whose bubble valuates it
+    semester: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     qp_text: Mapped[str] = mapped_column(Text, default="")
     syllabus_text: Mapped[str] = mapped_column(Text, default="")
@@ -114,6 +101,7 @@ class Exam(Base):
     rubric_approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     rubric_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     subject: Mapped[Subject] = relationship(back_populates="exams")
+    chief: Mapped["User | None"] = relationship(foreign_keys=[chief_id])
     questions: Mapped[list["Question"]] = relationship(
         back_populates="exam", cascade="all, delete-orphan", order_by="Question.position"
     )

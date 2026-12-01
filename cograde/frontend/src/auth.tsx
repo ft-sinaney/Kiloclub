@@ -49,15 +49,13 @@ export function useAuth() {
   return v;
 }
 
-/** A short title for the signed-in person: Administrator, Chairperson, or their camp role(s) on papers. */
+/** A short title for the signed-in person. */
 export function roleTitle(u: User): string {
   if (u.role === "admin") return "Administrator";
   if (u.role === "chairman") return "Chairperson";
-  const a = u.assignments ?? [];
-  if (a.length === 0) return "Teacher · waiting for assignment";
-  const part = (r: string) => a.filter((x) => x.camp_role === r).map((x) => x.subject).join(", ");
-  const bits = [part("chief") && `Chief · ${part("chief")}`, part("additional") && `Additional · ${part("additional")}`].filter(Boolean);
-  return bits.join(" | ");
+  if (u.camp_role === "chief") return `Chief · ${u.chief_code}`;
+  if (u.camp_role === "additional") return `Additional · under ${u.chief?.chief_code ?? "a chief"}`;
+  return "Teacher · not allocated yet";
 }
 
 export const CAMP_LABEL = { chief: "Chief", additional: "Additional" } as const;

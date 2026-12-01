@@ -8,6 +8,7 @@ from .rubric import rubric_problems
 
 def user_out(u: User) -> dict:
     return {"id": u.id, "name": u.name, "email": u.email, "staff_id": u.staff_id, "role": u.role,
+            "camp_role": u.camp_role, "chief_code": u.chief_code, "chief_id": u.chief_id,
             "department_id": u.department_id, "department": u.department.name if u.department else None}
 
 
@@ -93,7 +94,11 @@ def exam_out(exam: Exam, detail: bool = False, caps: dict | None = None) -> dict
     d = {
         "id": exam.id, "title": exam.title, "paper_number": exam.paper_number, "subject_id": exam.subject_id, "subject": exam.subject.name,
         "subject_code": exam.subject.code, "program": exam.subject.program.name,
-        "department": exam.subject.program.department.name, "semester": exam.subject.semester,
+        "department": exam.subject.program.department.name,
+        "semester": exam.semester or exam.subject.semester,
+        "start_date": exam.start_date, "end_date": exam.end_date,
+        "chief": ({"id": exam.chief.id, "name": exam.chief.name, "staff_id": exam.chief.staff_id, "chief_code": exam.chief.chief_code}
+                  if exam.chief else None),
         "status": exam.status, "rubric_source": exam.rubric_source, "rubric_version": exam.rubric_version,
         "rubric_approved_at": exam.rubric_approved_at, "rubric_approved_by": exam.rubric_approved_by,
         "created_at": exam.created_at, "created_by": exam.created_by,

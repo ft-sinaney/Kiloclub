@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import type { AnswerStatus, SheetState } from "../types";
 
@@ -134,5 +134,26 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         ))}
       </div>
     </ToastCtx.Provider>
+  );
+}
+
+
+/** A simple dialog: Escape or a click outside closes it, and focus moves into it. */
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); prev?.focus?.(); };
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="modal-title" className="card max-h-[90vh] w-full max-w-md overflow-y-auto p-5 shadow-xl">
+        <h2 id="modal-title" className="text-2xl font-semibold">{title}</h2>
+        {children}
+      </div>
+    </div>
   );
 }

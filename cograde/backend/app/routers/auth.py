@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from .. import ai, config
 from ..db import get_db
-from ..models import Assignment, Subject, User
+from ..models import User
 from ..security import create_token, current_user, verify_password
 from ..serializers import user_out
 
@@ -15,10 +15,12 @@ router = APIRouter(prefix="/api", tags=["auth"])
 
 
 def user_view(db: Session, u: User) -> dict:
-    """The user plus their camp roles, so the UI can show 'Chief of Operating Systems' and the right menus."""
-    rows = db.execute(select(Assignment, Subject).join(Subject, Subject.id == Assignment.subject_id)
-                      .where(Assignment.user_id == u.id).order_by(Subject.name)).all()
-    return {**user_out(u), "assignments": [{"subject_id": s.id, "subject": s.name, "camp_role": a.camp_role} for a, s in rows]}
+    """The user plus their place in the camp (chief code, or the chief they work under)."""
+    out = user_out(u)
+    if u.camp_role == "additional" and u.chief_id:
+        chief = db.get(User, u.chief_id)
+        out["chief"] = {"id": chief.id, "name": chief.name, "chief_code": chief.chief_code} if chief else None
+    return out
 
 
 class LoginIn(BaseModel):

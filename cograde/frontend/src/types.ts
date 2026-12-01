@@ -1,8 +1,11 @@
 export type Role = "admin" | "chairman" | "teacher";
 export type CampRole = "chief" | "additional";
 
-export interface Assignment { subject_id: number; subject: string; camp_role: CampRole }
-export interface User { id: number; name: string; email: string; staff_id: string; role: Role; department_id: number | null; department: string | null; assignments?: Assignment[]; active?: boolean }
+export interface User {
+  id: number; name: string; email: string; staff_id: string; role: Role; department_id: number | null; department: string | null;
+  camp_role: CampRole | null; chief_code: string | null; chief_id: number | null; active?: boolean;
+  chief?: { id: number; name: string; chief_code: string } | null;   // an additional's chief
+}
 
 export interface Criterion { id?: string; label: string; description: string; marks: number; concepts: string[]; keywords: string[] }
 
@@ -14,27 +17,34 @@ export interface ExamSummary {
   rubric_approved_at: string | null; rubric_approved_by: number | null; created_at: string; created_by: number;
   question_count: number; total_marks: number; sheet_count: number; has_syllabus: boolean; has_question_paper: boolean;
   qp_page_count: number; syllabus_page_count: number;
+  start_date: string | null; end_date: string | null;
+  chief: { id: number; name: string; staff_id: string; chief_code: string } | null;
   // what the signed-in user may do on this exam (the server enforces it too)
   my_role?: CampRole | null; can_prepare?: boolean; can_valuate?: boolean; can_recheck?: boolean; view_only?: boolean;
 }
 
 export interface Exam extends ExamSummary { questions: Question[]; rubric_problems: string[]; qp_text: string; syllabus_excerpt: string; warning?: string | null }
 
-export interface TeamMember { id: number; name: string; staff_id: string }
 export interface SubjectInfo {
-  id: number; name: string; code: string; semester: number; program_id: number; program: string;
-  department_id: number; department: string; my_role: CampRole | null; chiefs: TeamMember[]; additionals: TeamMember[];
+  id: number; name: string; code: string; semester: number; program_id: number; program: string; department_id: number; department: string;
 }
 
 export interface CatalogDept { id: number; name: string; programs: { id: number; name: string; subjects: SubjectInfo[] }[] }
 
-export interface CampPerson { assignment_id: number; user_id: number; name: string; email: string; staff_id: string; sheets: number; chief_id?: number | null }
-export interface CampChief extends CampPerson { additionals: CampPerson[] }
-export interface CampPaper {
-  subject_id: number; name: string; code: string; semester: number; program: string; department: string; exams: number;
-  chiefs: CampChief[]; unplaced_additionals: CampPerson[];
+export interface TeacherRow extends User { active: boolean }
+
+export interface CampPerson { user_id: number; name: string; email: string; staff_id: string; department: string | null; sheets: number }
+export interface CampChief extends CampPerson { chief_code: string; exams: { id: number; title: string; paper_number: string }[]; additionals: CampPerson[] }
+export interface CampOverview { chairman: { id: number; name: string; staff_id: string } | null; chiefs: CampChief[]; unallocated: CampPerson[] }
+
+export interface ResultsOverviewSheet {
+  sheet_id: number; roll_no: string; student_name: string; state: SheetState; total: number; is_final: boolean; max_total: number;
+  examiner: { name: string; staff_id: string }; approved_by: string | null;
 }
-export interface PoolTeacher { id: number; name: string; email: string; staff_id: string; department: string | null; assignments: { assignment_id: number; subject_id: number; subject: string; camp_role: CampRole }[] }
+export interface ResultsOverview {
+  id: number; name: string;
+  classes: { id: number; name: string; exams: (ExamSummary & { sheets: ResultsOverviewSheet[] })[] }[];
+}
 
 export type AnswerStatus = "pending" | "flagged" | "ai_scored" | "verified";
 
@@ -74,7 +84,7 @@ export interface ResultsData {
 }
 
 export interface Dashboard {
-  admin: { chairmen: number; teachers: number; admins: number } | null;
+  admin: { teachers: number; chairman: TeacherRow | null; chiefs: number; additionals: number } | null;
   totals: { exams: number; awaiting_rubric: number; sheets: number; finalized: number; needs_attention: number; ready_to_verify: number; processing: number; flagged_questions: number; awaiting_recheck: number; rechecked: number } | null;
   exams: { id: number; title: string; subject: string; program: string; status: string; my_role: CampRole | null; sheets: number; finalized: number; rechecked: number; needs_attention: number }[];
 }

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, api, download } from "../api";
 import { Badge, EXAM_STATUS, Empty, ErrorNote, Notice, PageHeader, SheetBadge, Spinner, fmt, fmtCost, fmtTokens, useToast } from "../components/ui";
 import type { Exam, Question, ResultsData, SheetSummary } from "../types";
 
 type Tab = "papers" | "rubric" | "sheets" | "results";
+const fmtDay = (d: string | null) => (d ? new Date(d + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "–");
 
 // ---------------------------------------------------------------------------------------------
 export default function ExamDetail() {
@@ -41,6 +42,9 @@ export default function ExamDetail() {
     <>
       <PageHeader eyebrow={`${exam.paper_number} · ${exam.subject} · ${exam.program}`} title={exam.title}>
         {exam.my_role && <Badge tone="gold">You are {exam.my_role === "chief" ? "the chief" : "an additional"}</Badge>}
+        {exam.chief && <Badge tone="gold">{exam.chief.chief_code} · {exam.chief.name}</Badge>}
+        <Badge>Sem {exam.semester}</Badge>
+        {exam.start_date && <Badge>{fmtDay(exam.start_date)} to {fmtDay(exam.end_date)}</Badge>}
         {EXAM_STATUS(exam.status)}
         <Badge>{exam.total_marks} marks</Badge>
       </PageHeader>
@@ -273,6 +277,7 @@ function RubricTab({ exam, readOnly, onChange }: { exam: Exam; readOnly: boolean
 // ---- 3. answer sheets ------------------------------------------------------------------------
 function SheetsTab({ exam, readOnly, onReload }: { exam: Exam; readOnly: boolean; onReload: () => void }) {
   const toast = useToast();
+  const nav = useNavigate();
   const [sheets, setSheets] = useState<SheetSummary[] | null>(null);
   const [roll, setRoll] = useState("");
   const [name, setName] = useState("");
@@ -352,6 +357,16 @@ function SheetsTab({ exam, readOnly, onReload }: { exam: Exam; readOnly: boolean
 
       <section>
         <h2 className="mb-3 text-2xl font-semibold">{readOnly ? "Answer sheets" : "Your answer sheets"} {sheets && <span className="font-sans text-base font-normal text-ink-600">({sheets.length})</span>}</h2>
+        {exam.can_recheck && sheets && sheets.length > 0 && (() => {
+          const open = sheets.filter((s) => s.state === "finalized" && !s.rechecked_at);
+          return (
+            <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md border border-cream-300 bg-cream-50 px-3 py-2 text-sm">
+              <span className="text-ink-600">Reviewing a sample is optional. Open any sheet to read it, edit it, or approve it as it is.</span>
+              <button className="btn-gold btn-sm" disabled={open.length === 0} title={open.length === 0 ? "No finished, unapproved sheets yet" : undefined}
+                onClick={() => nav(`/sheets/${open[Math.floor(Math.random() * open.length)].id}`)}>Pick a random sheet to review</button>
+            </div>
+          );
+        })()}
         {!sheets ? <Spinner /> : sheets.length === 0 ? <Empty title="No answer sheets yet">{readOnly ? "Sheets appear here as the additionals upload and valuate them." : "Upload the first one above."}</Empty> : (
           <div className="card overflow-x-auto">
             <table className="w-full min-w-[680px]">
@@ -362,7 +377,7 @@ function SheetsTab({ exam, readOnly, onReload }: { exam: Exam; readOnly: boolean
                     <td className="td"><Link className="font-semibold underline decoration-gold/60 underline-offset-2" to={`/sheets/${s.id}`}>{s.roll_no}</Link></td>
                     <td className="td">{s.student_name || "–"}</td>
                     {readOnly && <td className="td">{s.valuer.name} <span className="text-xs text-ink-600">· {s.valuer.staff_id}</span></td>}
-                    <td className="td"><SheetBadge state={s.state} />{s.rechecked_at && <> <Badge tone="ok">Rechecked</Badge></>}{s.state === "error" && <p className="mt-1 max-w-xs text-xs text-bad">{s.error}</p>}</td>
+                    <td className="td"><SheetBadge state={s.state} />{s.rechecked_at && <> <Badge tone="ok">Approved</Badge></>}{s.state === "error" && <p className="mt-1 max-w-xs text-xs text-bad">{s.error}</p>}</td>
                     <td className="td">{s.verified}/{s.questions}</td>
                     <td className="td">{s.flagged > 0 ? <Badge tone="warn">{s.flagged}</Badge> : "0"}</td>
                     <td className="td">{s.state === "finalized" ? <strong>{fmt(s.final_total)}</strong> : <span className="text-ink-600">{fmt(s.suggested_total)} <span className="text-xs">suggested</span></span>} / {fmt(s.max_total)}</td>

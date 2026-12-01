@@ -8,6 +8,7 @@ import Dashboard from "./pages/Dashboard";
 import ExamDetail from "./pages/ExamDetail";
 import Exams from "./pages/Exams";
 import Login from "./pages/Login";
+import Results from "./pages/Results";
 import SheetReview from "./pages/SheetReview";
 import Setup from "./pages/Setup";
 
@@ -24,6 +25,7 @@ export default function App() {
         {!admin && <Route path="exams" element={<Exams />} />}
         {!admin && <Route path="exams/:examId" element={<ExamDetail />} />}
         {!admin && <Route path="sheets/:sheetId" element={<SheetReview />} />}
+        {chair && <Route path="results" element={<Results />} />}
         {chair && <Route path="team" element={<Camp />} />}
         {chair && <Route path="setup" element={<Setup />} />}
         <Route path="*" element={<Navigate to="/" replace />} />

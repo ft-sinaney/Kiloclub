@@ -17,14 +17,13 @@ from .routers import auth, camp, exams, org, sheets
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     _add_missing_columns()
-    _migrate_legacy_roles()
     _backfill_ids()
     yield
 
 
 NEW_COLUMNS = {
-    "users": [("staff_id", "VARCHAR(20)")],
-    "exams": [("paper_number", "VARCHAR(40)")],
+    "users": [("staff_id", "VARCHAR(20)"), ("camp_role", "VARCHAR(20)"), ("chief_code", "VARCHAR(20)"), ("chief_id", "INTEGER")],
+    "exams": [("paper_number", "VARCHAR(40)"), ("chief_id", "INTEGER"), ("semester", "INTEGER"), ("start_date", "DATE"), ("end_date", "DATE")],
     "answer_sheets": [("usage", "JSON"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME"), ("recheck_note", "TEXT DEFAULT ''")],
     "answers": [("original_marks", "FLOAT"), ("recheck_note", "TEXT DEFAULT ''"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME")],
 }
@@ -61,23 +60,7 @@ def _backfill_ids() -> None:
     with engine.begin() as conn:
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_staff_id ON users (staff_id)"))
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_exams_paper_number ON exams (paper_number)"))
-
-
-def _migrate_legacy_roles() -> None:
-    """Databases from the principal / HOD / teacher version: principal -> chairman, HOD -> teacher in the pool,
-    and each teacher's subject links -> 'additional' assignments (the chairman then places chiefs)."""
-    insp = inspect(engine)
-    with engine.begin() as conn:
-        roles = set(conn.execute(text("SELECT DISTINCT role FROM users")).scalars())
-        if "chief" in roles:
-            conn.execute(text("UPDATE users SET role='chairman' WHERE role='chief'"))
-        if "hod" in roles:
-            conn.execute(text("UPDATE users SET role='teacher' WHERE role='hod'"))
-        if insp.has_table("teacher_subjects"):
-            conn.execute(text(
-                "INSERT OR IGNORE INTO assignments (subject_id, user_id, camp_role, chief_id, assigned_at) "
-                "SELECT subject_id, teacher_id, 'additional', NULL, CURRENT_TIMESTAMP FROM teacher_subjects"))
-            conn.execute(text("DROP TABLE teacher_subjects"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_chief_code ON users (chief_code)"))
 
 
 app = FastAPI(title="CoGrade", version="0.1.0", lifespan=lifespan)

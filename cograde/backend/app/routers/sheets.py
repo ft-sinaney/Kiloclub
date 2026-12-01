@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..access import (
-    exam_caps, get_exam_for, require_sheet_chief, require_sheet_read, require_sheet_valuer, require_valuer, sheet_caps,
-    valuer_scope, visible_subject_ids,
+    exam_caps, exam_role, get_exam_for, require_role, require_sheet_chief, require_sheet_editor, require_sheet_read,
+    require_sheet_valuer, require_valuer, sheet_caps, valuer_scope, visible_exam_filter,
 )
 from ..ai import get_provider, usage
 from ..ai.documents import load_upload
@@ -25,7 +25,7 @@ from ..ai.types import ProviderError
 from ..db import get_db
 from ..evaluator import evaluate_sheet, grade_answer
 from ..files import read_file, sheet_dir, write_file
-from ..models import ROLE_ADMIN, ROLE_CHAIRMAN, Answer, AnswerSheet, Exam, User
+from ..models import CAMP_CHIEF, ROLE_ADMIN, ROLE_CHAIRMAN, Answer, AnswerSheet, Department, Exam, User
 from ..security import current_user
 from ..serializers import answer_out, exam_out, sheet_out, sheet_totals
 from .exams import _read_uploads, audit, exam_view
@@ -42,7 +42,7 @@ def _require_approved(exam: Exam) -> None:
         )
 
 
-_MODES = {"read": require_sheet_read, "valuer": require_sheet_valuer, "chief": require_sheet_chief}
+_MODES = {"read": require_sheet_read, "valuer": require_sheet_valuer, "chief": require_sheet_chief, "editor": require_sheet_editor}
 
 
 def _sheet(db: Session, user: User, sheet_id: int, mode: str = "read") -> AnswerSheet:
@@ -64,7 +64,7 @@ def _answer(db: Session, user: User, answer_id: int, mode: str = "read") -> Answ
 
 def _valuer_exam(db: Session, user: User, exam_id: int) -> Exam:
     exam = get_exam_for(db, user, exam_id)
-    require_valuer(db, user, exam.subject)
+    require_valuer(user, exam)
     return exam
 
 
@@ -199,8 +199,10 @@ class AnswerPatch(BaseModel):
 @router.patch("/answers/{answer_id}")
 def patch_answer(answer_id: int, body: AnswerPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Teacher actions on one question: correct the reading, re-grade, set marks, verify/unverify."""
-    answer = _answer(db, user, answer_id, "valuer")
+    answer = _answer(db, user, answer_id, "editor")
     exam, question = answer.sheet.exam, answer.question
+    if answer.status == "verified" and exam_role(user, exam) == CAMP_CHIEF:
+        raise HTTPException(status.HTTP_409_CONFLICT, "The examiner has verified this question. Use 'Change marks' to recheck it (a reason is required).")
     if answer.original_marks is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "The chief has already rechecked this question. Ask the chief to reopen the sheet.")
     if body.transcript is not None and body.transcript != answer.transcript:
@@ -251,7 +253,7 @@ def _regrade(db: Session, exam: Exam, answer: Answer, question) -> None:
 
 @router.post("/answers/{answer_id}/regrade")
 def regrade(answer_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    answer = _answer(db, user, answer_id, "valuer")
+    answer = _answer(db, user, answer_id, "editor")
     _regrade(db, answer.sheet.exam, answer, answer.question)
     audit(db, user, "answer.regrade", f"answer:{answer.id}")
     db.commit()
@@ -303,7 +305,7 @@ def _results(exam: Exam, sheets: list[AnswerSheet], caps: dict | None = None) ->
 def results(exam_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     exam = get_exam_for(db, user, exam_id)
     scope = valuer_scope(db, user, exam)
-    return _results(exam, [s for s in exam.sheets if scope is None or s.uploaded_by in scope], exam_caps(db, user, exam))
+    return _results(exam, [s for s in exam.sheets if scope is None or s.uploaded_by in scope], exam_caps(user, exam))
 
 
 def _csv_cell(v) -> str:
@@ -377,17 +379,17 @@ def reopen_recheck(sheet_id: int, user: User = Depends(current_user), db: Sessio
 def dashboard(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if user.role == ROLE_ADMIN:
         return {"admin": admin_summary(user, db), "totals": None, "exams": []}
-    ids = visible_subject_ids(db, user)
     q = select(Exam)
-    if ids is not None:
-        q = q.where(Exam.subject_id.in_(ids or {-1}))
+    cond = visible_exam_filter(user)
+    if cond is not None:
+        q = q.where(cond)
     totals = {"exams": 0, "awaiting_rubric": 0, "sheets": 0, "finalized": 0, "needs_attention": 0, "ready_to_verify": 0,
               "processing": 0, "flagged_questions": 0, "awaiting_recheck": 0, "rechecked": 0}
     rows = []
     for e in db.scalars(q.order_by(Exam.created_at.desc())).all():
         scope = valuer_scope(db, user, e)
         row = {"id": e.id, "title": e.title, "subject": e.subject.name, "program": e.subject.program.name, "status": e.status,
-               "my_role": exam_caps(db, user, e)["my_role"], "sheets": 0, "finalized": 0, "rechecked": 0, "needs_attention": 0}
+               "my_role": exam_caps(user, e)["my_role"], "sheets": 0, "finalized": 0, "rechecked": 0, "needs_attention": 0}
         totals["exams"] += 1
         if e.status != "rubric_approved":
             totals["awaiting_rubric"] += 1
@@ -415,3 +417,28 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(get_db))
                 totals["processing"] += 1
         rows.append(row)
     return {"admin": None, "totals": totals, "exams": rows}
+
+
+@router.get("/overview/results")
+def results_overview(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Chairperson: every student's result, sectioned by department, then class, then exam. Read-only."""
+    require_role(user, ROLE_CHAIRMAN)
+    out = []
+    for d in db.scalars(select(Department).order_by(Department.name)).all():
+        classes = []
+        for p in sorted(d.programs, key=lambda p: p.name):
+            exams = []
+            for sub in p.subjects:
+                for e in sub.exams:
+                    rows = []
+                    for sh in sorted(e.sheets, key=lambda x: x.roll_no):
+                        t = sheet_totals(sh, e)
+                        rows.append({"sheet_id": sh.id, "roll_no": sh.roll_no, "student_name": sh.student_name, "state": t["state"],
+                                     "total": t["final_total"] if t["state"] == "finalized" else t["suggested_total"],
+                                     "is_final": t["state"] == "finalized", "max_total": t["max_total"],
+                                     "examiner": {"name": sh.uploader.name, "staff_id": sh.uploader.staff_id},
+                                     "approved_by": sh.rechecker.name if sh.rechecker else None})
+                    exams.append({**exam_out(e), "sheets": rows})
+            classes.append({"id": p.id, "name": p.name, "exams": exams})
+        out.append({"id": d.id, "name": d.name, "classes": classes})
+    return out

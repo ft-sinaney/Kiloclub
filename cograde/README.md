@@ -2,7 +2,7 @@
 
 AI-assisted evaluation of handwritten answer sheets. **The AI suggests. The teacher decides.**
 
-Built for an exam valuation camp. Four roles (admin, chairperson, chief, additional) and one workflow: a rubric is built from the question paper and syllabus, the chief approves it, and only then are answer sheets read and marked by the additionals. Anything the AI cannot read safely goes to a person instead of being guessed.
+Built for an exam valuation camp. Everyone is a teacher except the admin. The admin appoints one teacher as chairperson, the chairperson allocates chiefs and additionals, and each chief with their additionals forms a bubble that shares one question paper, answer key and rubric. A rubric is built from the question paper and syllabus, the chief approves it, and only then are answer sheets read and marked by the additionals. Anything the AI cannot read safely goes to a person instead of being guessed.
 
 ## Run it
 
@@ -21,7 +21,7 @@ VITE_DEMO_LOGINS=1 npm run build    # backend then serves it at http://localhost
 # or, for development: npm run dev  -> http://localhost:5173 (proxies /api to :8000)
 ```
 
-Try it with the files in `backend/samples/` (a question paper, syllabus and two student answer sheets). Sign in as `admin@cograde.test`, `chairman@`, `rajan@` (chief), `anupama@` (additional)… all `@cograde.test`; you can also sign in with a staff ID such as `TCH-0003`.
+Try it with the files in `backend/samples/` (a question paper, syllabus and two student answer sheets). Sign in as `admin@cograde.test`, `meera@` (chairperson), `rajan@` (CHIEF-001), `anupama@` (additional under Rajan), `suresh@` (not allocated yet)… all `@cograde.test`; you can also sign in with a staff ID such as `TCH-0005`. The seed creates ten teachers, as in the design: one chairperson, three chiefs, four additionals and two still in the pool.
 
 **Choose the AI engine** (set before starting the backend). With nothing set, CoGrade runs an *offline baseline* so the whole workflow still works. The top bar always shows which engine is active.
 
@@ -47,7 +47,7 @@ export COGRADE_AI=openai COGRADE_OPENAI_BASE_URL=http://localhost:11434/v1 COGRA
 | `COGRADE_UNCERTAIN_FRACTION` | `0.05` | Share of unsure words that triggers a flag |
 | `COGRADE_JWT_SECRET` | dev value | **Set this** outside local demos |
 
-Tests: `cd backend && pytest` (73 tests). Frontend: `npm run typecheck`.
+Tests: `cd backend && pytest` (79 tests). Frontend: `npm run typecheck`.
 
 ## Running it cheaply
 
@@ -74,30 +74,31 @@ Not built yet: Anthropic's and Google's batch APIs (about half price, for work t
 
 ## Who can do what
 
-There are three account types (admin, chairperson, teacher). **Chief** and **additional** are not accounts: the chairperson assigns them per paper from the pool of all teachers, so one teacher can be the chief of one paper and an additional on another. Every person has a unique staff ID (like `TCH-0003`), shown wherever they are named and usable to sign in.
+Everyone except the admin is a teacher with a unique staff ID (like `TCH-0005`), shown wherever they are named and usable to sign in. **Chairperson, chief and additional are roles given to teachers**, one role each: the admin appoints the chairperson, and the chairperson allocates the rest. Each chief gets a unique code (`CHIEF-001`, `CHIEF-002`...).
 
-| | Admin | Chairperson | Chief (of a paper) | Additional (of a paper) |
+| | Admin | Chairperson | Chief | Additional |
 | --- | --- | --- | --- | --- |
-| Create chairperson accounts | yes (only this) | – | – | – |
-| Create departments, classes, subjects, teacher accounts | – | yes | – | – |
-| Create exams (unique name + unique paper number) | – | yes | – | – |
-| Choose chiefs and additionals from all teachers | – | yes | – | – |
-| Upload question paper + syllabus; generate, edit, approve the rubric | – | – | yes | – |
-| Read the paper and rubric | – | all | own papers | own papers |
+| Add teacher accounts; appoint the chairperson | yes (only this) | – | – | – |
+| Create departments, classes, subjects | – | yes | – | – |
+| Allocate chiefs, then additionals under a chief | – | yes | – | – |
+| Create exams: class, subject, semester, start and end dates, unique name and paper number, and the chief | – | yes | – | – |
+| Upload question paper and syllabus; generate, edit, approve the one rubric | – | – | yes, for their exams | – |
+| Read the paper, answer key and rubric | – | all | their exams | their chief's exams |
 | Upload and valuate answer sheets | – | – | – | yes |
-| See answer sheets and marks | none | all | their additionals' sheets | their own sheets only |
-| Change marks | – | – (view-only) | recheck: needs a reason, original kept | own sheets, until the chief confirms |
+| See answer sheets and marks | none | all, sectioned by department and class | the whole bubble | their own sheets only |
+| Edit answers and marks | – | – (read-only) | the bubble's sheets; approving a sheet is optional | their own sheets, until the chief approves |
 
 Every check lives in `backend/app/access.py` and is enforced on the server, not just hidden in the UI. To change a rule, change that one file.
 
 ## The workflow
 
-1. **Admin** appoints the chairperson.
-2. **Chairperson** sets up the structure (classes, subjects), adds teachers to the pool, then for each paper chooses the **chief** and the **additionals** under them (**Team** page). Then creates the exam: a unique name and a unique paper number.
-3. **Chief** uploads the question paper and syllabus (PDF, image or text). Questions and marks are read out for correction. The chief generates **one rubric** (or uploads their own, JSON/CSV or a marking scheme the AI structures), edits it, and **approves it**. Marks per question must add up. Until approval the server refuses answer sheets. Editing an approved rubric means approving again, and each answer records which rubric version marked it.
-4. **Additionals** read the paper and rubric, then upload their own answer sheets (single, batch where the file name is the roll number, or typed). Each sheet is cleaned, read, checked and marked. Unreadable questions get no AI marks. The additional fixes text, re-marks or enters marks, and verifies each question.
-5. **Chief rechecks** the sheets of the additionals under them. They can change verified marks (a reason is required and the examiner's original marks are kept), then **confirm the sheet**, which locks it against the additional. They can reopen it.
-6. **Chairperson** reads everything: all sheets, who valuated and who rechecked, results, AI cost, CSV export. Totals show only when every question is verified.
+1. **Admin** adds the teachers and appoints one as chairperson. (Chiefs and additionals cannot be chairperson.)
+2. **Chairperson** sets up departments, classes and subjects. On the **Team** page the order is fixed: first make some teachers **chiefs** (each gets a unique code), then make the rest **additionals**. "Make additional" opens a pop-up listing the chiefs, and the additional goes under the one you pick.
+3. **Chairperson** creates each exam: class, subject, semester, start and end dates, a unique name and paper number, and which chief runs it.
+4. **Chief** uploads the question paper and syllabus (PDF, image or text). Questions and marks are read out for correction. The chief generates **one rubric** (or uploads their own: JSON/CSV, or a marking scheme the AI structures), edits it and **approves it**. Until approval the server refuses answer sheets. Everyone in the bubble can read all of it.
+5. **Additionals** upload their own answer sheets (single, batch where the file name is the roll number, or typed). Each sheet is cleaned, read, checked and marked. Unreadable questions get no AI marks. The additional fixes the text, re-marks or enters marks, and verifies each question.
+6. **Chief** can read and edit any sheet in the bubble, and may pick a random sheet to review (or none). Marks an additional has verified can be changed, with a reason, and the original is kept. **Approving a sheet** is optional and locks it; the chief can reopen it.
+7. **Chairperson** sees every student's result, read-only, sectioned by department and class (for example Computer Science: BSc CS and BCA; Commerce: BCom CA and BCom Finance), with who valuated each sheet and who approved it. Totals appear only when every question is verified.
 
 ## What actually runs (algorithms)
 
@@ -138,7 +139,7 @@ Findings come from vendor pages and papers found while building this; vendor cla
 1. **Rubric derived from question paper + syllabus, with a hard approval gate.** The server refuses to mark anything until a teacher approves; marks must add up; the rubric version is recorded per answer. In the material I found, the products above expect the teacher to supply the rubric or answer key (I did not find a syllabus-driven rubric generator with a mandatory approval step, but I could not inspect their products directly).
 2. **Never-guess policy.** An unreadable answer gets *no AI marks at all* and the AI is not called on it, instead of a low-confidence guess to be corrected later.
 3. **Checked AI output.** Evidence quotes must exist in the student's text, totals are computed in code, and injected instructions in a sheet are ignored.
-4. **A camp hierarchy built in.** Chairperson (view-only on marks), chiefs who prepare the rubric and recheck, additionals who valuate their own sheets, with an audit trail of who changed what.
+4. **A camp hierarchy built in.** Chairperson (read-only on marks), chiefs who prepare the rubric and review, additionals who valuate their own sheets, in bubbles, with an audit trail of who changed what.
 
 **What the established tools have that CoGrade does not (yet):** answer grouping (Gradescope), calibration from a teacher-marked sample (Eklavvya), blind/anonymous marking, regional-language handwriting, moderation and re-evaluation workflows, per-question analytics, LMS integration, maths and diagram handling, and any published accuracy number. Treat CoGrade's accuracy as **unmeasured** until it is run on real scripts and compared with teacher marks.
 

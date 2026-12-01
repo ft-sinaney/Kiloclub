@@ -54,8 +54,7 @@ function RecheckForm({ a, locked, onChanged }: { a: Answer; locked: boolean; onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => { setMarks(String(a.final_marks ?? "")); setNote(""); }, [a]);
-  if (a.status !== "verified") return <p className="mt-3 text-sm text-ink-600">Waiting for the examiner to verify this question before it can be rechecked.</p>;
-  if (locked) return null;
+  if (a.status !== "verified" || locked) return null;   // unverified answers are edited directly; approved sheets are locked
   const n = Number(marks);
   const ok = marks.trim() !== "" && !Number.isNaN(n) && n >= 0 && n <= a.max_marks && n !== a.final_marks && note.trim().length >= 3;
   async function save() {
@@ -79,8 +78,9 @@ function RecheckForm({ a, locked, onChanged }: { a: Answer; locked: boolean; onC
   );
 }
 
-function AnswerCard({ a, mode, locked, rubricVersion, onChanged }: { a: Answer; mode: "edit" | "recheck" | "view"; locked: boolean; rubricVersion: number; onChanged: () => void }) {
-  const readOnly = mode !== "edit";
+function AnswerCard({ a, mode, locked, rubricVersion, onChanged }: { a: Answer; mode: "edit" | "chief" | "view"; locked: boolean; rubricVersion: number; onChanged: () => void }) {
+  // The examiner edits their own sheet. The chief edits anything not yet verified, and rechecks verified marks.
+  const readOnly = !(mode === "edit" || (mode === "chief" && a.status !== "verified" && !locked));
   const toast = useToast();
   const [text, setText] = useState(a.transcript);
   const [marks, setMarks] = useState(String(a.final_marks ?? a.ai_marks ?? ""));
@@ -151,11 +151,11 @@ function AnswerCard({ a, mode, locked, rubricVersion, onChanged }: { a: Answer; 
 
       {a.original_marks !== null && (
         <p className="mt-3 rounded-md border border-gold/40 bg-gold/10 px-3 py-2 text-sm">
-          Rechecked by <strong>{a.rechecked_by}</strong>: the examiner gave <strong>{fmt(a.original_marks)}</strong>, now <strong>{fmt(a.final_marks)}</strong>.
+          Changed by <strong>{a.rechecked_by}</strong>: the examiner gave <strong>{fmt(a.original_marks)}</strong>, now <strong>{fmt(a.final_marks)}</strong>.
           {a.recheck_note && <> “{a.recheck_note}”</>}
         </p>
       )}
-      {mode === "recheck" && <RecheckForm a={a} locked={locked} onChanged={onChanged} />}
+      {mode === "chief" && <RecheckForm a={a} locked={locked} onChanged={onChanged} />}
 
       {!readOnly && (
         <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-cream-200 pt-3">
@@ -211,9 +211,9 @@ export default function SheetReview() {
     toast(`${r.accepted} question(s) verified`); load();
   }
   async function confirmRecheck() {
-    const note = prompt("Optional note for this sheet (for example, what you checked):") ?? "";
-    try { await api.post(`/sheets/${sheet!.id}/recheck`, { note }); toast("Sheet confirmed as rechecked. The examiner can no longer change it."); load(); }
-    catch (err) { toast(err instanceof ApiError ? err.message : "Could not confirm", "bad"); }
+    const note = prompt("Optional note for this approval:") ?? "";
+    try { await api.post(`/sheets/${sheet!.id}/recheck`, { note }); toast("Sheet approved. It is now locked."); load(); }
+    catch (err) { toast(err instanceof ApiError ? err.message : "Could not approve", "bad"); }
   }
   async function reopenRecheck() {
     if (!confirm("Reopen this sheet? The examiner will be able to change it again.")) return;
@@ -234,7 +234,7 @@ export default function SheetReview() {
           <h1 className="text-3xl font-semibold sm:text-4xl">{sheet.roll_no}{sheet.student_name && <span className="text-ink-600"> · {sheet.student_name}</span>}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             <SheetBadge state={sheet.state} />
-            {sheet.rechecked_at && <Badge tone="ok">Rechecked by {sheet.rechecked_by}</Badge>}
+            {sheet.rechecked_at && <Badge tone="ok">Approved by {sheet.rechecked_by}</Badge>}
             <span>{sheet.state === "finalized" ? <strong>{fmt(sheet.final_total)}</strong> : <>{fmt(sheet.suggested_total)} <span className="text-ink-600">suggested</span></>} / {fmt(sheet.max_total)}</span>
             <span className="text-ink-600">· {sheet.verified}/{sheet.questions} verified{sheet.flagged > 0 && ` · ${sheet.flagged} need you`}</span>
             <span className="text-xs text-ink-600">· Examiner {sheet.valuer.name} ({sheet.valuer.staff_id})</span>
@@ -252,7 +252,7 @@ export default function SheetReview() {
           <div className="flex flex-wrap gap-2">
             {sheet.rechecked_at
               ? <button className="btn-ghost" onClick={reopenRecheck}>Reopen sheet</button>
-              : <button className="btn-gold" disabled={sheet.state !== "finalized"} title={sheet.state !== "finalized" ? "The examiner has not verified every question yet" : undefined} onClick={confirmRecheck}>Confirm sheet as rechecked</button>}
+              : <button className="btn-gold" disabled={sheet.state !== "finalized"} title={sheet.state !== "finalized" ? "Every question must be verified first" : undefined} onClick={confirmRecheck}>Approve sheet</button>}
           </div>
         )}
       </div>
@@ -260,14 +260,14 @@ export default function SheetReview() {
       {busy && <Spinner label="Evaluating this sheet" />}
       {sheet.status === "error" && <div className="mb-4"><ErrorNote error={`Evaluation failed: ${sheet.error}`} /></div>}
       {!sheet.can_edit && !sheet.can_recheck && <div className="mb-4"><Notice>View-only access.</Notice></div>}
-      {sheet.rechecked_at && sheet.valuer && <div className="mb-4"><Notice tone="ok">Rechecked by {sheet.rechecked_by}, so this sheet is locked.{sheet.recheck_note && <> “{sheet.recheck_note}”</>}</Notice></div>}
-      {sheet.can_recheck && !sheet.rechecked_at && <div className="mb-4"><Notice>You are rechecking this examiner's work. Change any verified marks below (a reason is required, and their original marks are kept), then confirm the sheet.</Notice></div>}
+      {sheet.rechecked_at && sheet.valuer && <div className="mb-4"><Notice tone="ok">Approved by {sheet.rechecked_by}, so this sheet is locked.{sheet.recheck_note && <> “{sheet.recheck_note}”</>}</Notice></div>}
+      {sheet.can_recheck && !sheet.rechecked_at && <div className="mb-4"><Notice>You are reviewing {sheet.valuer.name}'s work. You can edit anything not yet verified, and change verified marks (a reason is required and their original is kept). Approving the sheet is optional; it locks it.</Notice></div>}
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="lg:sticky lg:top-4 lg:self-start"><PageViewer sheet={sheet} /></div>
         <div className="space-y-4">
           {sheet.answers.length === 0 && !busy && <Notice>No answers recorded yet.</Notice>}
-          {sheet.answers.map((a) => <AnswerCard key={a.id} a={a} mode={sheet.can_edit ? "edit" : sheet.can_recheck ? "recheck" : "view"} locked={!!sheet.rechecked_at} rubricVersion={sheet.exam.rubric_version} onChanged={load} />)}
+          {sheet.answers.map((a) => <AnswerCard key={a.id} a={a} mode={sheet.can_edit ? "edit" : sheet.can_recheck ? "chief" : "view"} locked={!!sheet.rechecked_at} rubricVersion={sheet.exam.rubric_version} onChanged={load} />)}
         </div>
       </div>
     </>

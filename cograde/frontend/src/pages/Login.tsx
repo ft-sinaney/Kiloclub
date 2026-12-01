@@ -6,14 +6,15 @@ import { ErrorNote } from "../components/ui";
 
 const DEMO = import.meta.env.DEV || import.meta.env.VITE_DEMO_LOGINS === "1";
 const ACCOUNTS = [
-  ["Administrator", "admin"],
-  ["Chairperson", "chairman"],
-  ["Chief · Operating Systems", "rajan"],
-  ["Chief · Data Structures", "gopal"],
-  ["Additional · Anupama (OS)", "anupama"],
-  ["Additional · Joseph (OS)", "joseph"],
-  ["Additional · Divya (DS)", "divya"],
-  ["Teacher in pool (no role yet)", "suresh"],
+  ["Admin", "admin"],
+  ["Chairperson", "meera"],
+  ["CHIEF-001 · Rajan", "rajan"],
+  ["CHIEF-002 · Gopal", "gopal"],
+  ["CHIEF-003 · Latha", "latha"],
+  ["Additional · Anupama", "anupama"],
+  ["Additional · Joseph", "joseph"],
+  ["Additional · Divya", "divya"],
+  ["Not allocated · Suresh", "suresh"],
 ];
 
 export default function Login() {
