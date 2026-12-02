@@ -103,18 +103,19 @@ def _find_headings(lines: list[str], numbers: list[str], loose_ok: set[str]) -> 
     return found
 
 
-def split_answers_by_question(text: str, numbers: list[str]) -> dict[str, str]:
-    """Split a typed answer sheet into per-question answers.
-
-    Explicit headings ('Q2', 'Ans 2:') always count. A bare '2.' counts only for a question that has no
-    explicit heading anywhere on the sheet, so a numbered list inside an answer ('1. open  2. close')
-    is not mistaken for the next question.
-    """
-    lines = text.splitlines()
+def split_answer_spans(lines: list[str], numbers: list[str]) -> list[tuple[str, int, int, int]]:
+    """Where each answer sits in a list of text lines: (question number, first line, end line, column where the
+    first line's answer text starts). Explicit headings ('Q2', 'Ans 2:') always count; a bare '2.' counts only for a
+    question with no explicit heading anywhere, so a numbered list inside an answer is not mistaken for the next question."""
     explicit = {n for _, n, _ in _find_headings(lines, numbers, set())}
     marks = _find_headings(lines, numbers, set(numbers) - explicit)
+    return [(num, i, marks[k + 1][0] if k + 1 < len(marks) else len(lines), col) for k, (i, num, col) in enumerate(marks)]
+
+
+def split_answers_by_question(text: str, numbers: list[str]) -> dict[str, str]:
+    """Split a typed answer sheet into per-question answers."""
+    lines = text.splitlines()
     out: dict[str, str] = {n: "" for n in numbers}
-    for k, (i, num, col) in enumerate(marks):
-        end = marks[k + 1][0] if k + 1 < len(marks) else len(lines)
-        out[num] = "\n".join([lines[i][col:], *lines[i + 1:end]]).strip()
+    for num, start, end, col in split_answer_spans(lines, numbers):
+        out[num] = "\n".join([lines[start][col:], *lines[start + 1:end]]).strip()
     return out

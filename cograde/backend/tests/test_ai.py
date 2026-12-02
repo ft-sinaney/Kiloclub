@@ -170,7 +170,7 @@ def test_offline_engine_never_pretends_to_read_handwriting(client, auth, os_subj
     r = client.post(f"/api/exams/{exam['id']}/sheets", data={"roll_no": "O1"}, files=[("files", ("p1.png", _page(), "image/png"))], headers=h)
     sheet = client.get(f"/api/sheets/{r.json()['id']}", headers=h).json()
     assert all(a["status"] == "flagged" and a["ai_marks"] is None for a in sheet["answers"])
-    assert "cannot read handwriting" in sheet["answers"][0]["flag_reasons"][0]
+    assert "read handwriting" in sheet["answers"][0]["flag_reasons"][0]
 
 
 # ---- Claude provider (fake client) ---------------------------------------------------------

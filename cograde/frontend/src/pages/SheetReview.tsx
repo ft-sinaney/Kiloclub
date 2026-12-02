@@ -264,7 +264,16 @@ export default function SheetReview() {
       {sheet.can_recheck && !sheet.rechecked_at && <div className="mb-4"><Notice>You are reviewing {sheet.valuer.name}'s work. You can edit anything not yet verified, and change verified marks (a reason is required and their original is kept). Approving the sheet is optional; it locks it.</Notice></div>}
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="lg:sticky lg:top-4 lg:self-start"><PageViewer sheet={sheet} /></div>
+        <div className="space-y-3 lg:sticky lg:top-4 lg:self-start">
+          <PageViewer sheet={sheet} />
+          {sheet.ocr_text && (
+            <details className="card p-3 text-sm">
+              <summary className="cursor-pointer font-semibold text-gold-700">Raw reading of the scan</summary>
+              <p className="mt-1 text-xs text-ink-600">Exactly what the reader produced, before it was split into answers.</p>
+              <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-white p-2 font-mono text-xs">{sheet.ocr_text}</pre>
+            </details>
+          )}
+        </div>
         <div className="space-y-4">
           {sheet.answers.length === 0 && !busy && <Notice>No answers recorded yet.</Notice>}
           {sheet.answers.map((a) => <AnswerCard key={a.id} a={a} mode={sheet.can_edit ? "edit" : sheet.can_recheck ? "chief" : "view"} locked={!!sheet.rechecked_at} rubricVersion={sheet.exam.rubric_version} onChanged={load} />)}

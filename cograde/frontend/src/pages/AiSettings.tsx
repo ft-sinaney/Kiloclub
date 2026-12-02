@@ -108,6 +108,45 @@ function EngineForm({ scope, current, onSaved }: { scope: "me" | "camp"; current
   );
 }
 
+/** How handwriting is read. The admin chooses; everyone sees it. Free readers run on the server and cost nothing. */
+function ReaderCard({ reader, canChange, onSaved }: { reader: AiSettings["reader"]; canChange: boolean; onSaved: (s: AiSettings) => void }) {
+  const toast = useToast();
+  const [pick, setPick] = useState(reader.current);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setPick(reader.current), [reader.current]);
+  async function save() {
+    setBusy(true); setError("");
+    try { onSaved(await api.put<AiSettings>("/ai/reader", { reader: pick })); toast("Handwriting reader saved"); }
+    catch (err) { setError(err instanceof ApiError ? err.message : "Could not save"); } finally { setBusy(false); }
+  }
+  return (
+    <section className="card p-5" aria-label="Handwriting reader">
+      <h2 className="text-2xl font-semibold">Handwriting reader</h2>
+      <p className="mt-1 text-sm text-ink-600">Who turns a scanned page into text. After that, the AI model (if you have a key) marks the text against the rubric. Whatever reads the page, anything unreadable or doubtful goes to the teacher instead of being guessed.</p>
+      <fieldset className="mt-4 space-y-2" disabled={!canChange}>
+        <legend className="sr-only">Handwriting reader</legend>
+        {reader.options.map((o) => (
+          <label key={o.id} className={`flex cursor-pointer gap-3 rounded-md border p-3 ${pick === o.id ? "border-ink bg-white" : "border-cream-300"} ${!o.available ? "opacity-60" : ""}`}>
+            <input type="radio" name="reader" className="mt-1" value={o.id} checked={pick === o.id} disabled={!o.available} onChange={() => setPick(o.id)} />
+            <span className="text-sm">
+              <span className="font-semibold">{o.label}</span> {o.id === reader.current && <Badge tone="ok">In use</Badge>} {!o.available && <Badge tone="warn">Not installed</Badge>}
+              {o.hint && <span className="mt-0.5 block text-xs text-ink-600">{o.hint}</span>}
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {canChange ? (
+        <>
+          {error && <div className="mt-3"><ErrorNote error={error} /></div>}
+          <button className="btn-primary mt-3" onClick={save} disabled={busy || pick === reader.current}>{busy ? "Saving…" : "Use this reader"}</button>
+        </>
+      ) : <p className="mt-3 text-xs text-ink-600">Only the administrator can change this.</p>}
+      <p className="mt-3 text-xs text-ink-600">Free readers cost nothing but are weaker on messy handwriting, so more answers will be sent to teachers. The AI reader is better on handwriting and costs a few cents per sheet.</p>
+    </section>
+  );
+}
+
 export default function AiSettingsPage() {
   const { user } = useAuth();
   const [s, setS] = useState<AiSettings | null>(null);
@@ -135,6 +174,7 @@ export default function AiSettingsPage() {
       {isAdmin && s.camp === null && <div className="mb-6"><Notice tone="warn">No camp default yet. Teachers without their own key will get the offline baseline, which cannot read handwriting.</Notice></div>}
 
       <div className="grid gap-6 lg:grid-cols-2">
+        <ReaderCard reader={s.reader} canChange={isAdmin} onSaved={setS} />
         {isAdmin ? <EngineForm scope="camp" current={s.camp} onSaved={setS} /> : (
           <>
             <EngineForm scope="me" current={s.mine} onSaved={setS} />

@@ -44,6 +44,10 @@ def price_for(model: str) -> tuple[float, float] | None:
         return KNOWN_PRICES.get(model)
 
 
+# Handwriting reader: ai (the AI model reads, default), tesseract or trocr (free, run on this server). The admin can change
+# it in the app; this is the starting value.
+READER = os.environ.get("COGRADE_READER", "ai").lower()
+
 # Safety thresholds. The system never guesses on handwriting it cannot read.
 OCR_CONFIDENCE_THRESHOLD = float(os.environ.get("COGRADE_OCR_THRESHOLD", "0.75"))
 UNCERTAIN_TOKEN_FRACTION = float(os.environ.get("COGRADE_UNCERTAIN_FRACTION", "0.05"))

@@ -53,7 +53,7 @@ export default function Layout() {
             {system?.engine ? (
               <Link to="/ai" title="Change the AI engine">
                 <Badge tone={system.reads_handwriting ? "ok" : "warn"}>
-                  AI engine: {system.engine}{system.source ? ` · ${system.source}` : ""}{system.reads_handwriting ? "" : " · cannot read handwriting"}
+                  AI engine: {system.engine}{system.source ? ` · ${system.source}` : ""}{system.reader && system.reader !== "ai" ? ` · reads with ${system.reader}` : ""}{system.reads_handwriting ? "" : " · cannot read handwriting"}
                 </Badge>
               </Link>
             ) : system?.error ? <Link to="/ai"><Badge tone="bad">AI engine unavailable: fix it here</Badge></Link> : null}

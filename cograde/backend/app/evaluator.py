@@ -16,6 +16,7 @@ from . import config
 from .ai import resolve_provider, usage
 from .ai.documents import preprocess_page
 from .ai.grading import decide_flags, finalize_grade
+from .ai import readers
 from .ai.textutil import split_answers_by_question
 from .ai.types import Provider, ProviderError, QuestionSpec, TranscribedAnswer
 from .db import SessionLocal
@@ -50,14 +51,25 @@ def grade_answer(db: Session, provider: Provider, exam: Exam, answer: Answer, qu
     answer.status = "ai_scored"
 
 
-def _transcripts(sheet: AnswerSheet, exam: Exam, provider: Provider, processed: list[bytes]) -> tuple[dict[str, TranscribedAnswer], str]:
+def _transcripts(sheet: AnswerSheet, exam: Exam, provider: Provider, processed: list[bytes], reader) -> tuple[dict[str, TranscribedAnswer], str, str]:
+    """-> (answers by question number, source, why nothing could be matched, if so)."""
     specs = [_spec(q) for q in exam.questions]
     if sheet.typed_text.strip():
         parts = split_answers_by_question(sheet.typed_text, [q.number for q in exam.questions])
-        return {n: TranscribedAnswer(n, bool(t.strip()), t, 1.0) for n, t in parts.items()}, "typed"
+        return {n: TranscribedAnswer(n, bool(t.strip()), t, 1.0) for n, t in parts.items()}, "typed", ""
+    if processed and reader is not None:                       # a free reader on this server (Tesseract, TrOCR)
+        reading = readers.read_pages(reader, processed)
+        sheet.ocr_text = reading.plain
+        answers = readers.answers_from_reading(reading, specs)
+        note = ""
+        if reading.lines and not readers.has_question_numbers(reading, specs):
+            note = "The reader found text but no question numbers (like Q1 or 2.), so it could not tell which answer is which. The raw reading is shown below the scan."
+        elif not reading.lines:
+            note = "The reader found no text on these pages."
+        return answers, "handwriting", note
     if processed and provider.can_read_handwriting:
-        return {t.question_number: t for t in provider.transcribe(processed, specs)}, "handwriting"
-    return {q.number: TranscribedAnswer(q.number, False, "", 0.0) for q in exam.questions}, "none"
+        return {t.question_number: t for t in provider.transcribe(processed, specs)}, "handwriting", ""
+    return {q.number: TranscribedAnswer(q.number, False, "", 0.0) for q in exam.questions}, "none", ""
 
 
 def evaluate_sheet(sheet_id: int) -> None:
@@ -84,7 +96,9 @@ def _evaluate_sheet(sheet_id: int):
             return None
         exam = sheet.exam
         provider = resolve_provider(db, sheet.uploader)
-        sheet.status, sheet.error, sheet.engine = "evaluating", "", provider.name
+        reader = readers.get_reader(readers.current_choice(db))
+        sheet.status, sheet.error = "evaluating", ""
+        sheet.engine = provider.name if reader is None else f"{provider.name} · reads with {reader.name}"
         db.commit()
 
         # 1. preprocess pages (and keep the cleaned copy alongside the original)
@@ -98,7 +112,7 @@ def _evaluate_sheet(sheet_id: int):
         db.commit()
 
         # 2. read the answers
-        transcripts, source = _transcripts(sheet, exam, provider, processed)
+        transcripts, source, why_unmatched = _transcripts(sheet, exam, provider, processed, reader)
         worst = min((q["score"] for q in quality), default=1.0)
         page_issues = []
         if source == "handwriting" and worst < config.MIN_PAGE_QUALITY:
@@ -120,7 +134,9 @@ def _evaluate_sheet(sheet_id: int):
             answer.attempted = t.found
             flags = decide_flags(t.text, answer.ocr_confidence, t.found, page_issues if t.found else None)
             if source == "none" and not t.found:
-                flags = ["The offline engine cannot read handwriting. Type this answer in, or enable the Claude engine."]
+                flags = ["Nothing can read handwriting yet. Type this answer in, or choose a handwriting reader or add an AI key under AI engine."]
+            elif why_unmatched and not t.found:
+                flags = [why_unmatched]
             answer.final_marks = None
             grade_answer(db, provider, exam, answer, question, flags)
             db.commit()

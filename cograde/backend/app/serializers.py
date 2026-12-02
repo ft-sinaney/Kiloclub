@@ -85,6 +85,7 @@ def sheet_out(sheet: AnswerSheet, exam: Exam, detail: bool = False) -> dict:
     if detail:
         by_q = {a.question_id: a for a in sheet.answers}
         d["page_quality"] = sheet.page_quality
+        d["ocr_text"] = sheet.ocr_text
         d["answers"] = [answer_out(by_q[q.id]) for q in exam.questions if q.id in by_q]
     return d
 

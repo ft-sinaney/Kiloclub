@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import ai, config, vault
+from ..ai import readers
 from ..access import require_role
 from ..db import get_db
 from ..models import ROLE_ADMIN, ROLE_TEACHER, AiSetting, User
@@ -42,7 +43,9 @@ def _view(row: AiSetting | None, full: bool = True) -> dict | None:
 def _effective(db: Session, user: User) -> dict:
     try:
         provider, source = ai.resolve(db, user)
-        return {"engine": provider.name, "source": source, "reads_handwriting": provider.can_read_handwriting, "error": None}
+        choice = readers.current_choice(db)
+        return {"engine": provider.name, "source": source, "error": None,
+                "reads_handwriting": provider.can_read_handwriting or choice != "ai", "reader": choice}
     except ai.ProviderError as exc:
         return {"engine": None, "source": None, "reads_handwriting": False, "error": str(exc)}
 
@@ -60,7 +63,8 @@ def get_settings(user: User = Depends(current_user), db: Session = Depends(get_d
     camp = _camp(db)
     return {"mine": _view(_mine(db, user)) if user.role == ROLE_TEACHER else None,
             "camp": _view(camp, full=user.role == ROLE_ADMIN),
-            "effective": _effective(db, user)}
+            "effective": _effective(db, user),
+            "reader": {"current": readers.current_choice(db), "options": readers.options()}}
 
 
 class SettingIn(BaseModel):
@@ -182,3 +186,23 @@ def check_key(body: CheckIn, user: User = Depends(current_user), db: Session = D
     except ai.ProviderError as exc:
         raise HTTPException(422, str(exc))
     return {"ok": True, "models": models}
+
+
+class ReaderIn(BaseModel):
+    reader: str
+
+
+@router.put("/reader")
+def set_reader(body: ReaderIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The admin chooses how handwriting is read: by the AI model, or by a free reader on this server."""
+    require_role(user, ROLE_ADMIN)
+    choice = body.reader.strip().lower()
+    known = {o["id"]: o for o in readers.options()}
+    if choice not in known:
+        raise HTTPException(422, f"Choose one of: {', '.join(known)}")
+    if not known[choice]["available"]:
+        raise HTTPException(422, f"'{choice}' is not installed on this server. {known[choice]['hint']}")
+    readers.set_choice(db, choice, user)
+    audit(db, user, "reader.set", "ai:reader", reader=choice)
+    db.commit()
+    return get_settings(user, db)

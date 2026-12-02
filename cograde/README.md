@@ -46,9 +46,12 @@ export COGRADE_AI=openai COGRADE_OPENAI_BASE_URL=http://localhost:11434/v1 COGRA
 | `COGRADE_OCR_THRESHOLD` | `0.75` | Below this reading confidence a question is sent to the teacher |
 | `COGRADE_UNCERTAIN_FRACTION` | `0.05` | Share of unsure words that triggers a flag |
 | `COGRADE_JWT_SECRET` | dev value | **Set this** outside local demos |
+| `COGRADE_READER` | `ai` | Starting handwriting reader: `ai`, `tesseract` or `trocr`. The admin can change it in the app |
+| `COGRADE_TROCR_MODEL` | `microsoft/trocr-base-handwritten` | Which TrOCR model to load |
+| `COGRADE_DEMO_PASSWORD` | – | Password for the seeded demo accounts (same as `seed --password`) |
 | `COGRADE_SECRET_KEY` | the JWT secret | **Set this** outside local demos. Encrypts the API keys people save in the app. If it changes, saved keys cannot be read and their owners enter them again |
 
-Tests: `cd backend && pytest` (94 tests). Frontend: `npm run typecheck`.
+Tests: `cd backend && pytest` (121 tests). Frontend: `npm run typecheck`.
 
 ## AI keys in the app
 
@@ -64,6 +67,46 @@ Whose key is used (first match wins): **the person doing the work** (a chief's p
 **Switching engines.** Each sheet keeps the name of the engine that marked it, and "Re-evaluate" marks it again with the current one. Different engines inside one exam can mark slightly differently, so it is worth settling on one per exam.
 
 **Cost per exam.** Every sheet records its tokens and cost. The exam also records what the chief's paper and rubric work cost. The chairperson sees the total per exam on **Results**; a chief sees their exam's total; an additional sees only their own sheets.
+
+## Reading handwriting: free readers
+
+Handwriting can be read by the **AI model** (best on messy writing, costs a few cents per sheet) or by a **free reader on the server**. The admin picks one on the **AI engine** page. A free reader plus the built-in marking costs nothing at all; a free reader plus an AI key sends the AI only the text, which is cheaper than sending images.
+
+| Reader | Install | Good at | Status in this build |
+| --- | --- | --- | --- |
+| **Tesseract** | `sudo apt install tesseract-ocr` (Linux), `brew install tesseract` (Mac), Windows installer from the Tesseract project | Printed and very neat writing. Fast | Run for real in the tests, including a tilted, shaded, noisy photo of printed text, which it read perfectly |
+| **TrOCR** | `pip install torch transformers`. The first use downloads about 1 GB from huggingface.co | Handwriting (it is a handwriting model), one line at a time | The line cutting is tested. **The real model could not be downloaded where I built this**, so the model call is written from its documentation and untested. You will be the first to run it |
+
+**Be clear about what is proven.** None of this has been tested on real handwriting; the test pages are computer-drawn text. Free readers are known to be weak on handwriting, so expect many answers to be sent to teachers. Run the comparison below on your own pages before you decide.
+
+Safety rules apply whatever reads the page: unsure words are marked, and low confidence, unreadable words or too many unsure words send the question to the teacher with no AI marks. Because OCR can be confidently wrong, text full of non-words also loses trust. One unsure word in a short answer is already enough to flag it; tune that with `COGRADE_UNCERTAIN_FRACTION`. The teacher sees the scan beside the reading, and a "Raw reading of the scan" panel shows exactly what the reader produced.
+
+**Answers must carry their question numbers** (Q1, 2., Ans 3...). A free reader only produces text, so that is how it tells which answer is which. If it finds text but no numbers, every question is flagged with that reason and the raw reading is shown.
+
+**Compare readers on your own pages.** Put each page in a folder as an image or PDF with a typed copy of what it says beside it (`page1.jpg` + `page1.txt`), then:
+
+```bash
+cd cograde/backend
+python -m app.bench --pages ./my-pages --readers tesseract,trocr,ai --out report.md
+python -m app.bench --demo          # a quick check that the tool works, on generated printed pages
+```
+
+It reports word error rate, character error rate, seconds per page, how often the reader doubted itself, and AI cost, for each reader. Use pages from several different writers, and include the messy ones. The `ai` reader uses your `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` (+ `COGRADE_MODEL`).
+
+## Put it online for free (your laptop + a tunnel)
+
+CoGrade runs on your laptop. A **Cloudflare Quick Tunnel** gives it a public https address you can open from your phone, with no account, domain or payment. Cloudflare describes quick tunnels as for testing: no uptime guarantee and a limit of 200 concurrent requests ([docs](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)). That is plenty for a demo. It only works while your laptop is on and the command is running, and the address changes each time. I could not run `cloudflared` where I built this, so these steps follow Cloudflare's documentation and are untested by me.
+
+**Before you share any link (this matters, because strangers could reach it):**
+
+1. Seed with your own password: `python -m app.seed --reset --password 'a-long-password-only-you-know'`. The default `cograde123` is public. CoGrade warns at startup if you forget.
+2. Build the website **without** the demo login buttons: `npm run build` (not `VITE_DEMO_LOGINS=1`).
+3. Set two long random secrets before starting the server (for example `python -c "import secrets; print(secrets.token_urlsafe(48))"`): `COGRADE_JWT_SECRET` and `COGRADE_SECRET_KEY`.
+4. Start the server: `uvicorn app.main:app --port 8000`.
+5. In another terminal: `cloudflared tunnel --url http://localhost:8000`. It prints an `https://....trycloudflare.com` address. Open that on your phone. Press Ctrl-C to stop sharing.
+6. Use sample sheets from people who agreed, not real students' sheets. Repeated wrong passwords lock an account for five minutes, but a strong password is still your main protection.
+
+**Always-on hosting is harder to get for free.** Render's free tier loses its files (and your SQLite database) on redeploy and sleeps when idle ([source](https://flaviocopes.com/hosting-free-tiers/)). Oracle Cloud's Always Free server stays on, but signing up needs a credit card and phone number (it is not charged unless you upgrade) and free capacity is sometimes unavailable ([Oracle](https://docs.oracle.com/iaas/Content/FreeTier/freetier.htm)). I have not set up either.
 
 ## Running it cheaply
 
@@ -165,6 +208,7 @@ Findings come from vendor pages and papers found while building this; vendor cla
 - The offline baseline cannot read handwriting and does not understand paraphrase (a rich paraphrased answer tied a thin one on one sample question). It exists so the workflow runs without a key.
 - "Accept clean AI marks" is one click for a whole sheet, including the offline engine's marks. Teachers should skim first.
 - Saving keys through the app is tested with mocked provider responses and a local fake model server. The real Claude, Gemini and OpenAI endpoints have not been called. The model listing and the fallbacks for models that reject certain parameters follow the providers' documented behaviour but are unproven against the live services.
+- Handwriting reading is unproven on real handwriting for every reader, the AI ones included. Free readers need answers labelled with question numbers.
 - No "answer any N of M" questions, sub-part grouping beyond separate numbered parts, or diagrams.
 - Files live on local disk. Evaluation runs in-process background tasks, which is fine for a department but not for a whole university.
 - Demo logins are shown only in dev or when built with `VITE_DEMO_LOGINS=1`. Change the seeded passwords and `COGRADE_JWT_SECRET` before real use.

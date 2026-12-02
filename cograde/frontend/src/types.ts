@@ -73,7 +73,7 @@ export interface SheetSummary {
 }
 
 export interface SheetDetail extends SheetSummary {
-  answers: Answer[]; page_quality: { page: number; score: number; issues: string[]; deskew_degrees: number }[]; exam: ExamSummary;
+  ocr_text?: string; answers: Answer[]; page_quality: { page: number; score: number; issues: string[]; deskew_degrees: number }[]; exam: ExamSummary;
   can_edit: boolean; can_recheck: boolean;
 }
 
@@ -89,11 +89,12 @@ export interface Dashboard {
   exams: { id: number; title: string; subject: string; program: string; status: string; my_role: CampRole | null; sheets: number; finalized: number; rechecked: number; needs_attention: number }[];
 }
 
-export interface SystemInfo { engine: string | null; source: "your key" | "camp key" | "server" | "offline" | null; reads_handwriting: boolean; error: string | null; ocr_threshold: number }
+export interface SystemInfo { engine: string | null; source: "your key" | "camp key" | "server" | "offline" | null; reads_handwriting: boolean; error: string | null; ocr_threshold: number; reader?: string }
 
 export type AiProvider = "claude" | "gemini" | "openai" | "custom";
 export interface AiSettingView { provider: AiProvider; model: string; key_hint?: string; has_key?: boolean; base_url?: string; price_in?: number | null; price_out?: number | null }
 export interface AiSettings {
   mine: AiSettingView | null; camp: AiSettingView | null;
-  effective: { engine: string | null; source: SystemInfo["source"]; reads_handwriting: boolean; error: string | null };
+  effective: { engine: string | null; source: SystemInfo["source"]; reads_handwriting: boolean; error: string | null; reader?: string };
+  reader: { current: string; options: { id: string; label: string; available: boolean; hint: string }[] };
 }

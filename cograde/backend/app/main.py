@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -9,8 +11,28 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 
 from . import config
-from .db import Base, engine
+from .db import Base, SessionLocal, engine
 from .routers import ai_settings, auth, camp, exams, org, sheets
+
+
+def startup_warnings() -> list[str]:
+    """Things that are fine on a laptop and dangerous on the internet."""
+    from sqlalchemy import select
+
+    from .models import User
+    from .security import verify_password
+    from .seed import DEMO_PASSWORD
+
+    out = []
+    with SessionLocal() as db:
+        admin = db.scalar(select(User).where(User.role == "admin"))
+        if admin is not None and verify_password(DEMO_PASSWORD, admin.password_hash):
+            out.append("The demo accounts still use the public default password. Run `python -m app.seed --reset --password ...` before sharing CoGrade online.")
+    if config.JWT_SECRET.startswith("dev-only"):
+        out.append("COGRADE_JWT_SECRET is not set (using the built-in dev value). Set it to a long random string before sharing CoGrade online.")
+    if not os.environ.get("COGRADE_SECRET_KEY"):
+        out.append("COGRADE_SECRET_KEY is not set, so saved AI keys are encrypted with the JWT secret. Set both.")
+    return out
 
 
 @asynccontextmanager
@@ -18,13 +40,17 @@ async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     _add_missing_columns()
     _backfill_ids()
+    for w in startup_warnings():
+        log.warning("SECURITY: %s", w)
     yield
 
+
+log = logging.getLogger("uvicorn.error")
 
 NEW_COLUMNS = {
     "users": [("staff_id", "VARCHAR(20)"), ("camp_role", "VARCHAR(20)"), ("chief_code", "VARCHAR(20)"), ("chief_id", "INTEGER")],
     "exams": [("paper_number", "VARCHAR(40)"), ("chief_id", "INTEGER"), ("semester", "INTEGER"), ("start_date", "DATE"), ("end_date", "DATE"), ("usage", "JSON")],
-    "answer_sheets": [("usage", "JSON"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME"), ("recheck_note", "TEXT DEFAULT ''")],
+    "answer_sheets": [("ocr_text", "TEXT DEFAULT ''"), ("usage", "JSON"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME"), ("recheck_note", "TEXT DEFAULT ''")],
     "answers": [("original_marks", "FLOAT"), ("recheck_note", "TEXT DEFAULT ''"), ("rechecked_by", "INTEGER"), ("rechecked_at", "DATETIME")],
 }
 

@@ -1,4 +1,4 @@
-"""Create the demo camp. Usage:  python -m app.seed [--reset]
+"""Create the demo camp. Usage:  python -m app.seed [--reset] [--password YOUR_PASSWORD]
 
 Ten teachers, as in the design: the admin appointed one as chairperson; the chairperson allocated three chiefs
 (CHIEF-001..003) and, under them, four additionals, leaving two teachers still in the pool.
@@ -6,6 +6,7 @@ Every demo account uses the password printed below. Change them before any real 
 """
 from __future__ import annotations
 
+import os
 import sys
 
 from sqlalchemy import MetaData, select
@@ -19,7 +20,7 @@ from .security import hash_password
 DEMO_PASSWORD = "cograde123"
 
 
-def seed(reset: bool = False) -> None:
+def seed(reset: bool = False, password: str | None = None) -> None:
     if reset:  # reflect first, so tables left by older versions are dropped too
         meta = MetaData()
         meta.reflect(bind=engine)
@@ -30,7 +31,10 @@ def seed(reset: bool = False) -> None:
         if db.scalar(select(User).limit(1)):
             print("Database already has users; use --reset to start over.")
             return
-        pw = hash_password(DEMO_PASSWORD)
+        password = password or os.environ.get("COGRADE_DEMO_PASSWORD") or DEMO_PASSWORD
+        if len(password) < 8 or len(password) > 72:
+            raise SystemExit("The password must be 8 to 72 characters.")
+        pw = hash_password(password)
         cs, com = Department(name="Computer Science"), Department(name="Commerce")
         db.add_all([cs, com])
         db.flush()
@@ -72,7 +76,11 @@ def seed(reset: bool = False) -> None:
             Subject(name="Corporate Finance", code="BCF405", semester=4, program_id=progs["BCom Finance"].id),
         ])
         db.commit()
-        print(f"Seeded. All demo accounts use password: {DEMO_PASSWORD}   (all @cograde.test)")
+        shown = "the password you gave" if password != DEMO_PASSWORD else DEMO_PASSWORD
+        print(f"Seeded. All demo accounts use {('password: ' + shown) if password == DEMO_PASSWORD else shown}   (all @cograde.test)")
+        if password == DEMO_PASSWORD:
+            print("  NOTE: this is the public default. Fine on your own laptop. Before putting CoGrade on the internet run:")
+            print("        python -m app.seed --reset --password 'a-long-password-only-you-know'")
         print("  admin@    meera@ (chairperson)")
         print("  rajan@ = CHIEF-001 (anupama@, joseph@)   gopal@ = CHIEF-002 (divya@, hari@)   latha@ = CHIEF-003 (no additionals yet)")
         print("  suresh@, nisha@: teachers not allocated yet")
@@ -82,4 +90,5 @@ def seed(reset: bool = False) -> None:
 
 if __name__ == "__main__":
     config.ensure_dirs()
-    seed(reset="--reset" in sys.argv)
+    pw = sys.argv[sys.argv.index("--password") + 1] if "--password" in sys.argv and sys.argv.index("--password") + 1 < len(sys.argv) else None
+    seed(reset="--reset" in sys.argv, password=pw)

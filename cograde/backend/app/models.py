@@ -134,6 +134,7 @@ class AnswerSheet(Base):
     pages: Mapped[list] = mapped_column(JSON, default=list)  # page image names
     page_quality: Mapped[list] = mapped_column(JSON, default=list)  # [{page, score, issues}]
     typed_text: Mapped[str] = mapped_column(Text, default="")  # teacher-provided transcript, skips OCR
+    ocr_text: Mapped[str] = mapped_column(Text, default="")  # what a free OCR reader read from the pages, unsplit
     # uploaded -> queued -> evaluating -> evaluated | error
     status: Mapped[str] = mapped_column(String(30), default="uploaded")
     error: Mapped[str] = mapped_column(Text, default="")
@@ -213,5 +214,15 @@ class AiSetting(Base):
     key_hint: Mapped[str] = mapped_column(String(12), default="")  # last 4 characters, for display
     price_in: Mapped[float | None] = mapped_column(Float, nullable=True)  # USD per million tokens, optional
     price_out: Mapped[float | None] = mapped_column(Float, nullable=True)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AppSetting(Base):
+    """Small camp-wide settings (for example which handwriting reader is in use)."""
+
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200), default="")
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

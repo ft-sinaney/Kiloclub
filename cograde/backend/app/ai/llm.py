@@ -160,6 +160,11 @@ class LLMProvider:
                                              text, min(max(_num(a.get("confidence"), 0.0), 0.0), 1.0)))
         return out
 
+    def read_text(self, png: bytes) -> tuple[str, float]:
+        """One page, transcribed verbatim: (text with markers, the reader's own confidence)."""
+        data = self._call(P.SYS_READ, [{"type": "text", "text": "Transcribe this page."}, self._image(png)], P.SCHEMA_READ)
+        return _s(data.get("text")), min(max(_num(data.get("confidence"), 0.0), 0.0), 1.0)
+
     # -- grading -----------------------------------------------------------------------
     def grade(self, question, criteria, answer_text) -> RawGrade:
         rubric = "\n".join(
