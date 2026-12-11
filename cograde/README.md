@@ -202,6 +202,20 @@ Findings come from vendor pages and papers found while building this; vendor cla
 
 **What the established tools have that CoGrade does not (yet):** answer grouping (Gradescope), calibration from a teacher-marked sample (Eklavvya), blind/anonymous marking, regional-language handwriting, moderation and re-evaluation workflows, per-question analytics, LMS integration, maths handling, grading of diagrams (CoGrade only finds drawings and hands them to the teacher), and any published accuracy number. Treat CoGrade's accuracy as **unmeasured** until it is run on real scripts and compared with teacher marks.
 
+## Deploy on Railway (a real URL you can open on a phone)
+
+The repo has a `Dockerfile` (builds the React app, installs Tesseract, serves everything from one container), `deploy/start.sh` and `railway.json`. Netlify cannot host CoGrade: it runs only short serverless functions and static files, while CoGrade needs a long-running server, a database file and uploaded images on disk.
+
+1. On railway.com choose **New Project, Deploy from GitHub repo**, pick this repository and the branch you want. In the service's **Settings, Source**, set **Root Directory** to `cograde` (the repository also holds an unrelated store project).
+2. **Variables** (all three are required; the container refuses to start without them):
+   - `COGRADE_JWT_SECRET` and `COGRADE_SECRET_KEY`: two long random strings, for example `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Do not change `COGRADE_SECRET_KEY` later, or saved AI keys can no longer be read.
+   - `COGRADE_DEMO_PASSWORD`: the password for all ten demo accounts (8 to 72 characters). The public default `cograde123` is never used here.
+   - Optional: `COGRADE_READER=tesseract` for the free reader, or an AI key (`GEMINI_API_KEY` with `COGRADE_AI=gemini` and `COGRADE_MODEL=<model id>`, or `ANTHROPIC_API_KEY`). Keys can also be saved later in the app under AI engine.
+3. **Add a Volume** to the service and mount it at `/data`. Without it, the database and every uploaded page are erased on each deploy.
+4. **Settings, Networking, Generate Domain**, then open the address on your phone and sign in with `meera@cograde.test` (or any seeded email) and your `COGRADE_DEMO_PASSWORD`. Demo login buttons are off in this build, so type the email.
+
+Notes: run one instance only (SQLite). Railway's free trial credit and volume size are small and change over time, so check railway.com/pricing. A public URL means anyone who finds it can try to sign in, so keep the password strong and use sample sheets, not real students' work.
+
 ## Drawings and diagrams
 
 OCR returns text only, and AI models are unreliable at judging hand-drawn diagrams, so CoGrade does not mark drawings. It makes sure a person does:

@@ -1,0 +1,9 @@
+backend/.venv
+backend/data
+backend/.pytest_cache
+backend/tests
+**/__pycache__
+frontend/node_modules
+frontend/dist
+docs
+*.md
