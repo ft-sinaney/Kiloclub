@@ -175,11 +175,15 @@ function PapersTab({ exam, readOnly, onChange }: { exam: Exam; readOnly: boolean
 }
 
 // ---- 2. rubric -------------------------------------------------------------------------------
-interface EditCrit { id?: string; label: string; description: string; marks: string; kw: string; concepts: string[] }
+interface EditCrit { id?: string; label: string; description: string; marks: string; kw: string; concepts: string[]; visual?: boolean | null }
+
+// Same wording the server uses to guess that a criterion is a drawing (ai/grading.py). A drawing is marked by a person, never by the AI.
+const DRAWING_WORDS = /\b(diagrams?|draw|draws|drawn|drawing|drawings|sketch\w*|flow ?charts?|schematics?|illustrat\w+)\b/i;
+const isDrawing = (c: EditCrit) => c.visual ?? DRAWING_WORDS.test(`${c.label} ${c.description}`);
 
 function RubricTab({ exam, readOnly, onChange }: { exam: Exam; readOnly: boolean; onChange: (e: Exam) => void }) {
   const toast = useToast();
-  const toEdit = useCallback(() => Object.fromEntries(exam.questions.map((q) => [q.number, q.rubric.map((c): EditCrit => ({ id: c.id, label: c.label, description: c.description, marks: String(c.marks), kw: c.keywords.join(", "), concepts: c.concepts }))])), [exam.questions]);
+  const toEdit = useCallback(() => Object.fromEntries(exam.questions.map((q) => [q.number, q.rubric.map((c): EditCrit => ({ id: c.id, label: c.label, description: c.description, marks: String(c.marks), kw: c.keywords.join(", "), concepts: c.concepts, visual: c.visual ?? null }))])), [exam.questions]);
   const [edit, setEdit] = useState<Record<string, EditCrit[]>>(toEdit);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState("");
@@ -188,7 +192,7 @@ function RubricTab({ exam, readOnly, onChange }: { exam: Exam; readOnly: boolean
 
   const hasRubric = exam.questions.some((q) => q.rubric.length > 0);
   const approved = exam.status === "rubric_approved";
-  const payload = useMemo(() => ({ questions: exam.questions.map((q) => ({ number: q.number, criteria: (edit[q.number] ?? []).map((c) => ({ id: c.id ?? null, label: c.label, description: c.description, marks: Number(c.marks) || 0, concepts: c.concepts, keywords: c.kw.split(",").map((k) => k.trim()).filter(Boolean) })) })) }), [edit, exam.questions]);
+  const payload = useMemo(() => ({ questions: exam.questions.map((q) => ({ number: q.number, criteria: (edit[q.number] ?? []).map((c) => ({ id: c.id ?? null, label: c.label, description: c.description, marks: Number(c.marks) || 0, concepts: c.concepts, keywords: c.kw.split(",").map((k) => k.trim()).filter(Boolean), visual: c.visual ?? null })) })) }), [edit, exam.questions]);
 
   async function run<T extends Exam>(name: string, fn: () => Promise<T>, ok: string) {
     setBusy(name); setError(null);
@@ -260,6 +264,10 @@ function RubricTab({ exam, readOnly, onChange }: { exam: Exam; readOnly: boolean
                     <input aria-label="Criterion" className="field font-semibold" value={c.label} disabled={readOnly} onChange={(e) => patch(q.number, i, { label: e.target.value })} />
                     <textarea aria-label="What earns the marks" rows={2} className="field" value={c.description} disabled={readOnly} onChange={(e) => patch(q.number, i, { description: e.target.value, concepts: c.concepts.length <= 1 ? [e.target.value] : c.concepts })} />
                     <input aria-label="Keywords (hints only)" className="field text-xs" placeholder="Keyword hints, comma separated (not required in answers)" value={c.kw} disabled={readOnly} onChange={(e) => patch(q.number, i, { kw: e.target.value })} />
+                    <label className="flex items-center gap-2 text-xs text-ink-700">
+                      <input type="checkbox" checked={isDrawing(c)} disabled={readOnly} onChange={(e) => patch(q.number, i, { visual: e.target.checked })} />
+                      A drawing: the examiner marks this, the AI does not
+                    </label>
                   </div>
                   <input aria-label="Marks" inputMode="decimal" className="field h-fit" value={c.marks} disabled={readOnly} onChange={(e) => patch(q.number, i, { marks: e.target.value })} />
                   {!readOnly && <button className="btn-danger btn-sm h-fit" aria-label="Remove criterion" onClick={() => { setEdit({ ...edit, [q.number]: crits.filter((_, j) => j !== i) }); setDirty(true); }}>✕</button>}

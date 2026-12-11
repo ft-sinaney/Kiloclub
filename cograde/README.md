@@ -200,7 +200,15 @@ Findings come from vendor pages and papers found while building this; vendor cla
 3. **Checked AI output.** Evidence quotes must exist in the student's text, totals are computed in code, and injected instructions in a sheet are ignored.
 4. **A camp hierarchy built in.** Chairperson (read-only on marks), chiefs who prepare the rubric and review, additionals who valuate their own sheets, in bubbles, with an audit trail of who changed what.
 
-**What the established tools have that CoGrade does not (yet):** answer grouping (Gradescope), calibration from a teacher-marked sample (Eklavvya), blind/anonymous marking, regional-language handwriting, moderation and re-evaluation workflows, per-question analytics, LMS integration, maths and diagram handling, and any published accuracy number. Treat CoGrade's accuracy as **unmeasured** until it is run on real scripts and compared with teacher marks.
+**What the established tools have that CoGrade does not (yet):** answer grouping (Gradescope), calibration from a teacher-marked sample (Eklavvya), blind/anonymous marking, regional-language handwriting, moderation and re-evaluation workflows, per-question analytics, LMS integration, maths handling, grading of diagrams (CoGrade only finds drawings and hands them to the teacher), and any published accuracy number. Treat CoGrade's accuracy as **unmeasured** until it is run on real scripts and compared with teacher marks.
+
+## Drawings and diagrams
+
+OCR returns text only, and AI models are unreliable at judging hand-drawn diagrams, so CoGrade does not mark drawings. It makes sure a person does:
+
+- **Rubric:** a criterion is a drawing when the chief ticks *A drawing: the examiner marks this* in the rubric editor, or, with no tick, when its label or description says diagram, draw, sketch, flowchart, schematic or illustrate. The AI is never given those criteria. It marks the written criteria only and the answer carries a warning ("covers the written part only"). If the whole question is a drawing, the AI is not called.
+- **Reading:** a vision model writes `[diagram: ...]` where something is drawn. For Tesseract and TrOCR, an OpenCV detector (`detect_drawings`) finds the drawing, drops the garbage the reader made of its labels and writes `[diagram]` instead.
+- **Review screen:** the drawing is outlined on the cleaned scan, shown as a chip in the answer, and listed as "You mark · up to N" in the criteria table. The marks box starts empty, and these answers are skipped by "accept clean AI marks".
 
 ## Known limits
 
@@ -209,6 +217,7 @@ Findings come from vendor pages and papers found while building this; vendor cla
 - "Accept clean AI marks" is one click for a whole sheet, including the offline engine's marks. Teachers should skim first.
 - Saving keys through the app is tested with mocked provider responses and a local fake model server. The real Claude, Gemini and OpenAI endpoints have not been called. The model listing and the fallbacks for models that reject certain parameters follow the providers' documented behaviour but are unproven against the live services.
 - Handwriting reading is unproven on real handwriting for every reader, the AI ones included. Free readers need answers labelled with question numbers.
-- No "answer any N of M" questions, sub-part grouping beyond separate numbered parts, or diagrams.
+- No "answer any N of M" questions or sub-part grouping beyond separate numbered parts.
+- **Drawings are found and shown, never marked** (see below). The drawing detector was tuned on generated pages only; it can miss a small or purely curved drawing, and it has not seen real student drawings.
 - Files live on local disk. Evaluation runs in-process background tasks, which is fine for a department but not for a whole university.
 - Demo logins are shown only in dev or when built with `VITE_DEMO_LOGINS=1`. Change the seeded passwords and `COGRADE_JWT_SECRET` before real use.

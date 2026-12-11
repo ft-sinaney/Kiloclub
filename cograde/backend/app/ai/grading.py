@@ -7,9 +7,39 @@ The AI proposes; this module decides what is allowed to stand.
 """
 from __future__ import annotations
 
+import re
+
 from .. import config
 from .textutil import analyse_markers, round_half, strip_markers, tokenize
 from .types import RawGrade
+
+# A criterion about something the student must DRAW cannot be marked from text, and the AI does not judge drawings.
+# Words that are also ordinary subject words ("graph", "figure", "tree", "table") are left out on purpose.
+_DRAWING_WORDS = re.compile(
+    r"\b(diagrams?|draw|draws|drawn|drawing|drawings|sketch\w*|flow ?charts?|schematics?|circuit diagrams?|illustrat\w+)\b", re.I)
+
+
+def is_drawing_criterion(crit: dict) -> bool:
+    """True when a person must mark this criterion. The chief can set or clear it with the 'drawing' tick in the rubric
+    editor (crit['visual']); otherwise it is guessed from the wording."""
+    if crit.get("visual") is not None:
+        return bool(crit["visual"])
+    return bool(_DRAWING_WORDS.search(f"{crit.get('label', '')} {crit.get('description', '')}"))
+
+
+def split_drawing_criteria(criteria: list[dict]) -> tuple[list[dict], list[dict]]:
+    """-> (criteria the AI may mark, criteria a teacher must mark)."""
+    text = [c for c in criteria if not is_drawing_criterion(c)]
+    return text, [c for c in criteria if is_drawing_criterion(c)]
+
+
+def drawing_rows(criteria: list[dict]) -> list[dict]:
+    """Breakdown rows for criteria left to the teacher: no marks, a plain instruction."""
+    return [{
+        "id": c["id"], "label": c["label"], "max": float(c["marks"]), "awarded": 0.0, "status": "teacher",
+        "evidence": "", "reasoning": "A drawing. The AI does not mark drawings: look at the scan and award these marks yourself.",
+        "confidence": 0.0, "evidence_verified": True, "needs_teacher": True,
+    } for c in criteria]
 
 
 def decide_flags(transcript: str, ocr_confidence: float | None, found: bool, page_issues: list[str] | None = None) -> list[str]:
@@ -31,6 +61,8 @@ def decide_flags(transcript: str, ocr_confidence: float | None, found: bool, pag
             reasons.append(
                 f"{m['uncertain_count']} word(s) read with low certainty: " + ", ".join(m["uncertain_words"][:6])
             )
+    if m["diagram_count"] and not tokenize(strip_markers(transcript)):
+        reasons.append("Only a drawing was found for this question. The AI does not mark drawings: look at the scan and mark it yourself.")
     if ocr_confidence is not None and ocr_confidence < config.OCR_CONFIDENCE_THRESHOLD:
         reasons.append(f"Handwriting reading confidence is low ({ocr_confidence:.0%}).")
     if page_issues:

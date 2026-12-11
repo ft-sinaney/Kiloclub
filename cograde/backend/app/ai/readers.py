@@ -41,6 +41,7 @@ class ReadLine:
     text: str
     conf: float                                  # 0..1
     words: list[tuple[str, float]] = field(default_factory=list)   # word-level confidences, when the engine gives them
+    box: tuple[int, int, int, int] | None = None                    # (x0, y0, x1, y1) on the page, when the engine knows it
 
 
 @dataclass
@@ -92,6 +93,7 @@ class TesseractReader(Reader):
     @staticmethod
     def _parse(tsv: str) -> list[ReadLine]:
         lines: dict[tuple, list[tuple[str, float]]] = {}
+        boxes: dict[tuple, list[int]] = {}
         for r in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE):
             text = (r.get("text") or "").strip()
             try:
@@ -99,11 +101,19 @@ class TesseractReader(Reader):
             except (KeyError, TypeError, ValueError):
                 continue
             if text and conf >= 0:
-                lines.setdefault((r["block_num"], r["par_num"], r["line_num"]), []).append((text, conf / 100.0))
+                key = (r["block_num"], r["par_num"], r["line_num"])
+                lines.setdefault(key, []).append((text, conf / 100.0))
+                try:
+                    x, y, bw, bh = (int(r[k]) for k in ("left", "top", "width", "height"))
+                    b = boxes.setdefault(key, [x, y, x + bw, y + bh])
+                    b[:] = [min(b[0], x), min(b[1], y), max(b[2], x + bw), max(b[3], y + bh)]
+                except (KeyError, TypeError, ValueError):
+                    pass
         out = []
-        for words in lines.values():
+        for key, words in lines.items():
             total = sum(len(w) for w, _ in words) or 1
-            out.append(ReadLine(" ".join(w for w, _ in words), sum(len(w) * c for w, c in words) / total, words))
+            box = tuple(boxes[key]) if key in boxes else None
+            out.append(ReadLine(" ".join(w for w, _ in words), sum(len(w) * c for w, c in words) / total, words, box))
         return out
 
 
@@ -189,7 +199,8 @@ class TrocrReader(Reader):
                     confs = [float(np.exp(np.mean(r[np.isfinite(r)]))) if np.isfinite(r).any() else 0.0 for r in scores]
                 except Exception:
                     confs = [0.5] * len(texts)       # unknown: treated as unsure, never as certain
-                out += [ReadLine(t.strip(), min(max(c, 0.0), 1.0)) for t, c in zip(texts, confs) if t.strip()]
+                out += [ReadLine(t.strip(), min(max(c, 0.0), 1.0), box=(bx[2], bx[0], bx[3], bx[1]))   # segment_lines gives (y0, y1, x0, x1)
+                        for t, c, bx in zip(texts, confs, boxes[i:i + self.batch_size]) if t.strip()]
             return out
         except ReaderError:
             raise
@@ -270,10 +281,35 @@ def render_line(line: ReadLine) -> str:
     return mark(line.text, line.conf)
 
 
-def read_pages(reader: Reader, pages: list[bytes]) -> Reading:
+def _inside(box: tuple[int, int, int, int], region: tuple[int, int, int, int]) -> float:
+    """Share of `box`'s area that lies inside `region`."""
+    ix = max(0, min(box[2], region[2]) - max(box[0], region[0]))
+    iy = max(0, min(box[3], region[3]) - max(box[1], region[1]))
+    area = max((box[2] - box[0]) * (box[3] - box[1]), 1)
+    return ix * iy / area
+
+
+def insert_drawings(lines: list[ReadLine], regions: list[tuple[int, int, int, int]]) -> list[ReadLine]:
+    """Put a [diagram] line where a drawing is, and drop the lines the reader 'read' inside it (the labels and the
+    strokes it mistook for letters). A free reader cannot describe a drawing, so the note has no description.
+    Readers that do not know where a line is (the AI reader) are left alone; the AI writes its own [diagram: ...]."""
+    if not regions or any(l.box is None for l in lines):
+        return lines
+    kept = [l for l in lines if not any(_inside(l.box, r) >= 0.5 for r in regions)]
+    notes = [ReadLine("[diagram]", 1.0, box=r) for r in regions]
+    return sorted(kept + notes, key=lambda l: l.box[1])
+
+
+def read_pages(reader: Reader, pages: list[bytes], drawings: list[list[tuple[int, int, int, int]]] | None = None) -> Reading:
+    """Read every page in order. `drawings` = the drawing regions found on each page (see documents.detect_drawings);
+    found here when not given."""
+    from .documents import detect_drawings
+
     lines: list[ReadLine] = []
-    for png in pages:
-        lines += reader.read_page(png)
+    for n, png in enumerate(pages):
+        page_lines = reader.read_page(png)
+        regions = drawings[n] if drawings is not None and n < len(drawings) else detect_drawings(png)[0]
+        lines += insert_drawings(page_lines, regions)
     return Reading(lines, "\n".join(l.text for l in lines))
 
 

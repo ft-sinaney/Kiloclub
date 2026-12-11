@@ -46,7 +46,7 @@ about what it could not read, and impossible to bypass for the people who hold t
   <div class="tile"><b>{sum(fl.values()):,}</b><span>lines of React + TypeScript ({len(fl)} files)</span></div>
   <div class="tile"><b>{len(eps)}</b><span>API endpoints</span></div>
   <div class="tile"><b>{len(tabs)}</b><span>database tables</span></div>
-  <div class="tile"><b>121</b><span>automated test cases ({n_funcs} test functions, {F.test_loc():,} lines)</span></div>
+  <div class="tile"><b>132</b><span>automated test cases ({n_funcs} test functions, {F.test_loc():,} lines)</span></div>
   <div class="tile"><b>4</b><span>roles in the camp (admin, chairperson, chief, additional)</span></div>
   <div class="tile"><b>3</b><span>ways to read handwriting (AI vision, Tesseract, TrOCR)</span></div>
   <div class="tile"><b>$0</b><span>to run it end to end with the free options</span></div>

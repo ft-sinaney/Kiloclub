@@ -129,7 +129,7 @@ python -m app.bench --demo        # quick check on generated printed pages, to s
 <li>TrOCR is a <b>line-level</b> recogniser; it needs pages cut into lines, which is what <code>segment_lines</code> does. In one open benchmark it was the best of the free options; PaddleOCR found only about half of handwritten words.</li>
 <li>Large vision-language models read handwriting best but cost money; reported accuracy varied a lot between informal tests.</li>
 <li>One study found that recognition errors are common in the best models, yet only a minority of them changed the final grade, which supports reading → flag doubtful → let the grader judge meaning.</li>
-<li>Vision models are reported to be unreliable at grading <b>hand-drawn diagrams</b>. This is why diagrams are out of scope for now; the safe future approach is to show the drawing to the teacher with an AI description and never auto-mark it.</li>
+<li>Vision models are reported to be unreliable at grading <b>hand-drawn diagrams</b>. This is why CoGrade does not grade drawings: it finds them, shows them to the teacher and never auto-marks them (section 7.15).</li>
 </ul>""")
     return "".join(o)
 
@@ -255,6 +255,7 @@ TEST_DESC = {
     "test_access.py": "Sign-in, staff IDs and chief codes; admin powers and limits; chairperson's view-only rule; allocation order (chiefs first, one role each); bubble visibility; who may prepare, valuate and see what; a second bubble working independently.",
     "test_ai.py": "Safety gate (unsafe readings flagged, one unsure word in a long answer tolerated); totals and clamping; evidence check; marks splitting and rubric parsing; deskew and quality score on synthetic pages; Claude request shape and prompt-injection defence; refusal/truncation handling; engine selection.",
     "test_ai_keys.py": "Encryption round-trip; keys never returned; validation; who may save what; resolution order (own key, camp key, offline); unreadable key gives a message; check-key lists models; newer-model parameter fallbacks.",
+    "test_drawings.py": "Which rubric criteria count as drawings (and which subject words do not); drawing notes are not text and never reach the grader; a drawing-only answer is flagged; the detector finds a diagram but not writing or notebook rules; lines inside a drawing are replaced by one note in the right answer; AI marks only the written part, the whole-drawing question gets no AI marks, and a drawing the rubric did not ask for is pointed out; the chief's tick survives saving.",
     "test_migration.py": "A database from an earlier version upgrades in place and gets staff IDs and paper numbers.",
     "test_providers.py": "OpenAI-compatible adapter: request shape, images as data URIs, JSON in a code fence, one retry on bad JSON, rate-limit retry, endpoints without JSON mode, HTTP errors, model required; per-sheet cost recording and summing; unreadable answers cost nothing.",
     "test_readers.py": "Edit distance, WER, CER; markers; splitting incl. numbered lists inside answers; line segmentation on ruled and blank paper; TrOCR adapter (with a stand-in model) incl. confidence failure; Tesseract on a printed page and on a blank one; reader choice is admin-only; the whole free-reader flow costs nothing; garbled pages go to the teacher; bench tool.",
@@ -265,9 +266,9 @@ TEST_DESC = {
 
 def ch_testing() -> str:
     names = F.test_names()
-    o = [h1("Testing", "121 automated test cases across 8 files, plus manual browser walkthroughs that are not part of the repository.")]
+    o = [h1("Testing", "132 automated test cases across 9 files, plus manual browser walkthroughs that are not part of the repository.")]
     o.append(f"""<p>Run with <code>cd backend &amp;&amp; pytest</code>. The suite takes about 30 seconds, uses a throw-away seeded SQLite database in a temporary folder and needs no network, no API key and (except the Tesseract tests, which are skipped if it is missing) no extra programs.
-There are {sum(len(v) for v in names.values())} test functions; some are parametrised, which gives 121 cases.</p>""")
+There are {sum(len(v) for v in names.values())} test functions; some are parametrised, which gives 132 cases.</p>""")
     o.append(table(["File", "Tests", "Covers"], [[f"<code>{k}</code>", str(len(v)), TEST_DESC.get(k, "")] for k, v in names.items()], "zebra", ["21%", "7%", "72%"]))
     o.append(h2("How AI services are tested without them"))
     o.append("""<ul>
@@ -304,7 +305,7 @@ def ch_status() -> str:
         ["AI vision reading and AI grading (Claude, Gemini, ChatGPT)", "<span class='pill no'>Never run against a real service</span>", "Tested with fakes that copy documented request and reply shapes. First real run may need small fixes. <b>Marking quality of a real model has not been measured.</b>"],
         ["Offline marking engine", "<span class='pill mid'>Works, and is weak</span>", "Shown in section 7.10: cannot tell a rich paraphrase from a thin answer. For testing the workflow only."],
         ["Real handwriting end to end", "<span class='pill no'>Not tested</span>", "No real sample pages were available. This decides whether the product is useful."],
-        ["Diagrams and flowcharts in answers", "<span class='pill no'>Out of scope</span>", "Not read or graded. They must be marked by the teacher."],
+        ["Drawings and diagrams in answers", "<span class='pill mid'>Handled safely, tested on generated pages</span>", "Never marked by the AI: drawing criteria go to the teacher, drawings are noted and outlined on the scan (section 7.15). The detector has not seen real student drawings."],
         ["Online use (laptop + tunnel), packaging", "<span class='pill no'>Not tested</span>", "A guide exists in the README. Cloudflare Quick Tunnel was not run. No Dockerfile. .docx uploads unsupported."],
         ["Load and concurrency", "<span class='pill no'>Not tested</span>", "SQLite and in-process background jobs suit one camp on one machine, not many simultaneous heavy users."],
     ], "zebra", ["33%", "22%", "45%"]))
@@ -314,7 +315,7 @@ def ch_status() -> str:
 <li><b>Run the bench</b> with Tesseract, TrOCR and (with a key) an AI reader. That gives the first honest WER/CER numbers and the cost of each.</li>
 <li><b>Try one real AI engine</b> on the sample paper with a key. Fix any adapter issue found, then mark some real answers and compare the AI's marks with a teacher's.</li>
 <li><b>Tune</b> <code>COGRADE_OCR_THRESHOLD</code>, <code>COGRADE_UNCERTAIN_FRACTION</code> and the quality constants using what step 2 and 3 showed.</li>
-<li>Only then think about hosting, packaging and diagrams.</li>
+<li>Only then think about hosting and packaging.</li>
 </ol>""")
     return "".join(o)
 
@@ -331,7 +332,7 @@ def ch_decisions() -> str:
         ["One chief per exam, one rubric per exam", "Simplifies authority and removes disagreement about the scheme. The data model could allow several chiefs later."],
         ["Chairperson read-only", "Separation of duty: the person who organises the camp cannot change marks."],
         ["Accounts are never deleted", "Marks and the audit trail refer to people."],
-        ["No diagram grading", "Research suggested current models are unreliable at hand-drawn diagrams; wrong marks are worse than none."],
+        ["Drawings are shown to the teacher, never graded", "Research suggested current models are unreliable at hand-drawn diagrams; wrong marks are worse than none. The AI marks the written part only and the teacher marks the drawing."],
         ["Original image always kept next to the reading", "A teacher must be able to see what the student actually wrote."],
     ], widths=["32%", "68%"]))
     o.append(h2("How the role model changed"))
@@ -356,7 +357,7 @@ def ch_limits() -> str:
 <li><b>Line segmentation</b> assumes one column of horizontal lines; margin notes, overlapping lines and tables break it.</li>
 <li><b>Answers are found by question number</b>. If a student does not write numbers, or writes them in a way the patterns do not match, nothing is matched and the teacher must split the text (the raw reading is shown).</li>
 <li><b>Answers that span non-adjacent places</b> (continued later) are not merged by the free readers; the AI transcription prompt asks the model to merge continuations.</li>
-<li><b>No diagrams, no mathematical working, no tables</b> are understood.</li>
+<li><b>Drawings are not understood</b>, only found: the AI never marks them and a person does (section 7.15). Mathematical working and tables are not understood either.</li>
 <li><b>English only</b> for Tesseract and the stemmer/stop-word list; TrOCR's default model is English handwriting.</li>
 <li><b>One server</b>: SQLite, in-process background jobs (restart loses a running evaluation), no job queue, no horizontal scaling.</li>
 <li><b>Question marks are per question</b>: sub-parts must be listed as their own questions ("2a", "2b").</li>
@@ -372,7 +373,7 @@ def ch_limits() -> str:
         ["Perspective correction and automatic page cropping", "Phone photos at an angle", "Medium"],
         ["Dockerfile and a deployment guide", "One-command install on any machine", "Small"],
         ["Password change and reset; HTTPS and rate limits in front of the app", "Needed before real internet exposure", "Small to medium"],
-        ["Diagram handling: show to the teacher with an AI description, never auto-mark", "Safe partial support", "Medium"],
+        ["Test and tune the drawing detector on real scripts; offer a cropped picture of each drawing next to its question", "The detector was only tried on generated pages", "Medium"],
         ["Hindi/Malayalam readers and prompts", "Local-language answer sheets", "Large"],
     ], widths=["48%", "37%", "15%"]))
     return "".join(o)

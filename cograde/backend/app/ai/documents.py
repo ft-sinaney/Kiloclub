@@ -163,6 +163,55 @@ def preprocess_page(png: bytes) -> tuple[bytes, dict]:
     return _png(out), quality
 
 
+def detect_drawings(png: bytes) -> tuple[list[tuple[int, int, int, int]], tuple[int, int]]:
+    """Find parts of a page that look like a drawing rather than writing.
+
+    Returns ([(x0, y0, x1, y1), ...], (page_width, page_height)) in pixels. A heuristic, tuned on generated pages only:
+      1. ink = dark pixels (Otsu); notebook rules and margin lines (very long straight lines) are removed;
+      2. strokes that touch form connected shapes; handwriting breaks into word-sized shapes, a diagram's boxes and
+         arrows join into one large shape;
+      3. a shape counts as a drawing when it is large and contains at least two long straight strokes (box edges,
+         arrows, axes), or when it is very large;
+      4. nearby shapes are merged into one region.
+    It can miss a small or purely curved drawing, and it can mistake very cramped writing for a drawing. The safe
+    outcome of both is the same: a person looks at the scan. Nothing is ever marked from it."""
+    gray = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if gray is None:
+        return [], (0, 0)
+    h, w = gray.shape
+    _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    rules = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(w // 3, 40), 1)))
+    rules |= cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(h // 3, 40))))
+    ink = cv2.subtract(ink, cv2.dilate(rules, np.ones((3, 3), np.uint8)))
+    ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    ink = cv2.dilate(ink, np.ones((5, 5), np.uint8))                      # join slightly broken pen strokes
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    min_line = max(int(0.06 * w), 30)
+    found: list[list[int]] = []
+    for i in range(1, count):
+        x, y, bw, bh, _area = (int(v) for v in stats[i])
+        if bw < 0.08 * w or bh < 0.05 * h or bw * bh > 0.6 * w * h:
+            continue
+        huge = bw >= 0.18 * w and bh >= 0.12 * h
+        if not huge:
+            mask = (labels[y:y + bh, x:x + bw] == i).astype(np.uint8) * 255
+            segs = cv2.HoughLinesP(mask, 1, np.pi / 180, threshold=40, minLineLength=min_line, maxLineGap=6)
+            if segs is None or len(segs) < 2:
+                continue
+        found.append([x, y, x + bw, y + bh])
+    gap = int(0.02 * max(w, h))
+    merged: list[list[int]] = []
+    for box in sorted(found):
+        for m in merged:
+            if box[0] <= m[2] + gap and box[2] >= m[0] - gap and box[1] <= m[3] + gap and box[3] >= m[1] - gap:
+                m[:] = [min(m[0], box[0]), min(m[1], box[1]), max(m[2], box[2]), max(m[3], box[3])]
+                break
+        else:
+            merged.append(list(box))
+    pad = int(0.01 * max(w, h))
+    return [(max(x0 - pad, 0), max(y0 - pad, 0), min(x1 + pad, w), min(y1 + pad, h)) for x0, y0, x1, y1 in merged], (w, h)
+
+
 def render_text_to_png(lines: list[str], width: int = 1100) -> bytes:  # used by tests/demo seeding
     """Draw text lines onto a white page (hand-ish script font). Test/demo helper only."""
     line_h = 46

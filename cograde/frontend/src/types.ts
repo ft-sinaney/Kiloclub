@@ -7,7 +7,7 @@ export interface User {
   chief?: { id: number; name: string; chief_code: string } | null;   // an additional's chief
 }
 
-export interface Criterion { id?: string; label: string; description: string; marks: number; concepts: string[]; keywords: string[] }
+export interface Criterion { id?: string; label: string; description: string; marks: number; concepts: string[]; keywords: string[]; visual?: boolean | null }
 
 export interface Question { id: number; number: string; text: string; max_marks: number; rubric: Criterion[]; rubric_total: number }
 
@@ -48,7 +48,7 @@ export interface ResultsOverview {
 
 export type AnswerStatus = "pending" | "flagged" | "ai_scored" | "verified";
 
-export interface BreakdownRow { id: string; label: string; max: number; awarded: number; status: string; evidence: string; reasoning: string; confidence: number; evidence_verified: boolean }
+export interface BreakdownRow { id: string; label: string; max: number; awarded: number; status: string; evidence: string; reasoning: string; confidence: number; evidence_verified: boolean; needs_teacher?: boolean }
 
 export interface Answer {
   id: number; sheet_id: number; question_id: number; question_number: string; question_text: string; max_marks: number;
@@ -73,7 +73,7 @@ export interface SheetSummary {
 }
 
 export interface SheetDetail extends SheetSummary {
-  ocr_text?: string; answers: Answer[]; page_quality: { page: number; score: number; issues: string[]; deskew_degrees: number }[]; exam: ExamSummary;
+  ocr_text?: string; answers: Answer[]; page_quality: { page: number; score: number; issues: string[]; deskew_degrees: number; drawings?: number[][] }[]; exam: ExamSummary;
   can_edit: boolean; can_recheck: boolean;
 }
 

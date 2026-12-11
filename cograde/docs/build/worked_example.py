@@ -54,7 +54,43 @@ def run() -> dict[str, str]:
     t = spans_weak[q3.number]
     flags = decide_flags(t, 0.9, True)
     out["flag_q3"] = f"Transcript of Arun's Q3:\n  {t}\n\ndecide_flags(...) ->\n" + "\n".join(f"  - {f}" for f in flags)
+    out["drawing"] = _drawing_demo()
     return out
+
+
+def _drawing_demo() -> str:
+    """A generated page: writing, then a state diagram. The real detector, the real line merge and the real criterion split."""
+    import cv2
+    import numpy as np
+
+    from app.ai.documents import _png, detect_drawings, render_text_to_png
+    from app.ai.grading import split_drawing_criteria
+    from app.ai.readers import ReadLine, insert_drawings
+
+    page = cv2.imdecode(np.frombuffer(render_text_to_png(["2. A process is a program in execution."] * 4), np.uint8), 1)
+    top = page.shape[0]
+    page = cv2.copyMakeBorder(page, 0, 400, 0, 0, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+    y, ink = top + 30, (20, 20, 20)
+    for x in (60, 400, 740):
+        cv2.rectangle(page, (x, y + 40), (x + 200, y + 120), ink, 3)
+    for x in (260, 600):
+        cv2.arrowedLine(page, (x, y + 80), (x + 140, y + 80), ink, 3, tipLength=0.2)
+    cv2.arrowedLine(page, (840, y + 120), (840, y + 300), ink, 3)
+    cv2.line(page, (840, y + 300), (160, y + 300), ink, 3)
+    cv2.arrowedLine(page, (160, y + 300), (160, y + 125), ink, 3)
+    boxes, (w, h) = detect_drawings(_png(page))
+    lines = [ReadLine("2. A process is a program in execution.", 0.93, box=(30, 10, 700, 50)),
+             ReadLine("Rea dy Rnn1ng Nw", 0.31, box=(90, top + 90, 700, top + 150)),      # what a reader makes of the labels
+             ReadLine("3. Deadlock is when", 0.9, box=(30, h - 40, 600, h - 5))]
+    merged = insert_drawings(lines, boxes)
+    crits = [{"id": "c1", "label": "Process states", "description": "Names the states", "marks": 3},
+             {"id": "c2", "label": "Diagram: state transitions", "description": "Draws and labels the state diagram", "marks": 2}]
+    ai, person = split_drawing_criteria(crits)
+    rows = [f"page {w} x {h} px; detect_drawings -> {len(boxes)} region(s): {boxes}", "", "reader output, before and after insert_drawings:"]
+    rows += [f"   {l.text!r:<44} conf {l.conf:.2f}" for l in lines]
+    rows += ["   ->"] + [f"   {l.text!r:<44} conf {l.conf:.2f}" for l in merged]
+    rows += ["", "split_drawing_criteria for Q2 (5 marks):", f"   AI may mark : {[c['label'] for c in ai]}", f"   a person    : {[c['label'] for c in person]}"]
+    return "\n".join(rows)
 
 
 if __name__ == "__main__":

@@ -6,15 +6,26 @@ import type { Answer, SheetDetail } from "../types";
 
 /** Show the transcript with uncertain / unreadable parts highlighted so the teacher knows where to look. */
 function Marked({ text }: { text: string }) {
-  const parts = text.split(/(\[\?[^\]]*?\?\]|\[\s*illegible[^\]]*\])/gi);
+  const parts = text.split(/(\[\?[^\]]*?\?\]|\[\s*illegible[^\]]*\]|\[\s*diagram\b[^\]]*\])/gi);
   return (
     <p className="whitespace-pre-wrap rounded-md bg-white px-3 py-2 text-sm leading-relaxed">
       {parts.map((p, i) =>
         /^\[\?/.test(p) ? <mark key={i} className="rounded bg-gold/30 px-0.5" title="Read with low certainty">{p.slice(2, -2)}</mark>
         : /^\[\s*illegible/i.test(p) ? <mark key={i} className="rounded bg-bad/20 px-1 text-bad" title="Unreadable">unreadable</mark>
+        : /^\[\s*diagram/i.test(p) ? <DrawingNote key={i} note={p} />
         : <span key={i}>{p}</span>)}
       {!text.trim() && <span className="text-ink-600">No text detected.</span>}
     </p>
+  );
+}
+
+/** A drawing in the answer. The words after the colon are the reader's guess at what it shows, never part of the marking. */
+function DrawingNote({ note }: { note: string }) {
+  const what = note.replace(/^\[\s*diagram\s*:?\s*/i, "").replace(/\]$/, "").trim();
+  return (
+    <span className="mx-1 inline-block rounded border border-ink-600/30 bg-cream-100 px-2 py-0.5 align-middle text-xs text-ink-700" title="The AI does not mark drawings. Look at the scan.">
+      <strong>Drawing</strong>{what && <span className="italic"> · reader's note: {what} (may be wrong)</span>}
+    </span>
   );
 }
 
@@ -23,6 +34,7 @@ function PageViewer({ sheet }: { sheet: SheetDetail }) {
   const [processed, setProcessed] = useState(false);
   const { url, failed } = useBlobUrl(sheet.page_count ? `/sheets/${sheet.id}/pages/${n}?processed=${processed}` : null);
   const q = sheet.page_quality.find((p) => p.page === n);
+  const drawings = q?.drawings ?? [];
   if (!sheet.page_count) return <Notice>No scanned pages. This sheet was typed in.</Notice>;
   return (
     <div className="card p-3">
@@ -35,8 +47,24 @@ function PageViewer({ sheet }: { sheet: SheetDetail }) {
         <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={processed} onChange={(e) => setProcessed(e.target.checked)} /> Cleaned scan</label>
       </div>
       <div className="max-h-[75vh] overflow-auto rounded border border-cream-200 bg-white">
-        {failed ? <p className="p-6 text-sm text-bad">Could not load this page.</p> : url ? <img src={url} alt={`Answer sheet page ${n}`} className="w-full" /> : <Spinner />}
+        {failed ? <p className="p-6 text-sm text-bad">Could not load this page.</p> : url ? (
+          <div className="relative">
+            <img src={url} alt={`Answer sheet page ${n}`} className="block w-full" />
+            {processed && drawings.map(([x0, y0, x1, y1], i) => (
+              <div key={i} className="pointer-events-none absolute rounded border-2 border-dashed border-warn bg-warn/10" aria-label="Drawing found here"
+                style={{ left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` }}>
+                <span className="absolute -top-5 left-0 rounded-t bg-warn px-1.5 text-[11px] font-semibold leading-5 text-white">Drawing: you mark this</span>
+              </div>
+            ))}
+          </div>
+        ) : <Spinner />}
       </div>
+      {drawings.length > 0 && (
+        <p className="mt-2 rounded border border-warn/40 bg-warn/10 px-2 py-1 text-xs">
+          {drawings.length === 1 ? "A drawing was found" : `${drawings.length} drawings were found`} on this page. The AI does not mark drawings.
+          {processed ? " They are outlined above." : <> <button className="underline" onClick={() => setProcessed(true)}>Show the cleaned scan</button> to see where.</>}
+        </p>
+      )}
       {q && (
         <p className="mt-2 text-xs text-ink-600">
           Scan quality {Math.round(q.score * 100)}%{q.issues.length > 0 && <span className="text-warn"> · {q.issues.join(", ")}</span>}
@@ -83,11 +111,13 @@ function AnswerCard({ a, mode, locked, rubricVersion, onChanged }: { a: Answer; 
   const readOnly = !(mode === "edit" || (mode === "chief" && a.status !== "verified" && !locked));
   const toast = useToast();
   const [text, setText] = useState(a.transcript);
-  const [marks, setMarks] = useState(String(a.final_marks ?? a.ai_marks ?? ""));
+  // A suggestion that leaves out a drawing is not a total, so the box starts empty and the examiner types the whole mark.
+  const suggested = (x: Answer) => (x.ai_breakdown.some((b) => b.needs_teacher) ? "" : String(x.ai_marks ?? ""));
+  const [marks, setMarks] = useState(String(a.final_marks ?? suggested(a)));
   const [note, setNote] = useState(a.teacher_note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { setText(a.transcript); setMarks(String(a.final_marks ?? a.ai_marks ?? "")); setNote(a.teacher_note); }, [a]);
+  useEffect(() => { setText(a.transcript); setMarks(String(a.final_marks ?? suggested(a))); setNote(a.teacher_note); }, [a]);
 
   const verified = a.status === "verified";
   const review = a.status === "ai_scored" && a.flag_reasons.length > 0;
@@ -136,7 +166,11 @@ function AnswerCard({ a, mode, locked, rubricVersion, onChanged }: { a: Answer; 
               {a.ai_breakdown.map((b) => (
                 <tr key={b.id} className="align-top">
                   <td className="td font-medium">{b.label}</td>
-                  <td className="td whitespace-nowrap"><Badge tone={b.status === "full" ? "ok" : b.status === "partial" ? "gold" : "neutral"}>{fmt(b.awarded)} / {fmt(b.max)}</Badge></td>
+                  <td className="td whitespace-nowrap">
+                    {b.status === "teacher"
+                      ? <Badge tone="warn">You mark · up to {fmt(b.max)}</Badge>
+                      : <Badge tone={b.status === "full" ? "ok" : b.status === "partial" ? "gold" : "neutral"}>{fmt(b.awarded)} / {fmt(b.max)}</Badge>}
+                  </td>
                   <td className="td text-ink-700">
                     {b.reasoning}
                     {b.evidence && <blockquote className={`mt-1 border-l-2 pl-2 text-xs italic ${b.evidence_verified ? "border-gold text-ink-600" : "border-bad text-bad"}`}>“{b.evidence}”{!b.evidence_verified && " (not found in the answer)"}</blockquote>}

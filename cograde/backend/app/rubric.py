@@ -29,6 +29,8 @@ def normalize_criteria(raw: list[dict], max_marks: float, fit: bool = True) -> l
             "concepts": [str(x).strip() for x in (c.get("concepts") or []) if str(x).strip()],
             "keywords": [str(x).strip() for x in (c.get("keywords") or []) if str(x).strip()],
         })
+        if c.get("visual") is not None:   # the chief's own decision that this criterion is a drawing a person must mark
+            crits[-1]["visual"] = bool(c["visual"])
     if not crits or not fit:
         return crits
     total = sum(c["marks"] for c in crits)

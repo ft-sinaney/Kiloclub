@@ -6,6 +6,8 @@ import re
 # [?word?] = the reader saw something but is not sure; [illegible] = unreadable.
 UNCERTAIN_RE = re.compile(r"\[\?\s*(.*?)\s*\?\]", re.S)
 ILLEGIBLE_RE = re.compile(r"\[\s*illegible[^\]]*\]", re.I)
+# [diagram] or [diagram: what it shows] = the student drew something. It is never read as words and never marked by the AI.
+DIAGRAM_RE = re.compile(r"\[\s*diagram\b[^\]]*\]", re.I)
 
 _WORD_RE = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 
@@ -41,20 +43,33 @@ def analyse_markers(text: str) -> dict:
     """Count readability markers in a transcript."""
     uncertain = [m.strip() for m in UNCERTAIN_RE.findall(text) if m.strip()]
     illegible = len(ILLEGIBLE_RE.findall(text))
+    drawings = len(DIAGRAM_RE.findall(text))
     clean = strip_markers(text)
     tokens = len(tokenize(clean)) + illegible
     return {
         "uncertain_words": uncertain,
         "uncertain_count": len(uncertain),
         "illegible_count": illegible,
+        "diagram_count": drawings,
         "token_count": max(tokens, 1),
     }
 
 
 def strip_markers(text: str) -> str:
+    text = DIAGRAM_RE.sub(" ", text)
     text = ILLEGIBLE_RE.sub(" ", text)
     text = UNCERTAIN_RE.sub(lambda m: m.group(1), text)
     return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def has_drawing(text: str) -> bool:
+    return bool(DIAGRAM_RE.search(text))
+
+
+def hide_drawing_notes(text: str) -> str:
+    """What the grader sees: a bare [drawing] where the student drew something. The reader's own description of the
+    drawing (which may be wrong) is dropped, so it can never earn marks."""
+    return DIAGRAM_RE.sub("[drawing]", text)
 
 
 def split_sentences(text: str) -> list[str]:

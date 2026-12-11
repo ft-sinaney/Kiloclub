@@ -340,6 +340,7 @@ class CriterionIn(BaseModel):
     marks: float = Field(ge=0, le=1000)
     concepts: list[str] = []
     keywords: list[str] = []
+    visual: bool | None = None     # True/False = the chief's decision that a person marks this drawing; None = guess from the wording
 
 
 class RubricQuestionIn(BaseModel):
